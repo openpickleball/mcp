@@ -111,6 +111,9 @@ PLANTED = "planted-secret"
         ("OPEN_API_BASE_URL", f"https://[{PLANTED}"),
         ("OPEN_API_BASE_URL", f"ftp://{PLANTED}"),
         ("OPEN_API_BASE_URL", PLANTED),
+        # The HTTP client refuses these when it starts.
+        ("OPEN_API_BASE_URL", "https://999.999.999.999"),
+        ("OPEN_API_BASE_URL", "https://[1::2::3]"),
         ("PORT", PLANTED),
         ("PORT", "0"),
         ("PORT", "65536"),
@@ -125,6 +128,8 @@ PLANTED = "planted-secret"
         ("API_TOTAL_TIMEOUT_SECONDS", "0"),
         ("MCP_ALLOWED_HOSTS", f"https://{PLANTED}"),
         ("MCP_ALLOWED_HOSTS", "*"),
+        ("MCP_ALLOWED_HOSTS", ","),
+        ("MCP_ALLOWED_ORIGINS", " , "),
         ("MCP_ALLOWED_ORIGINS", PLANTED),
         ("MCP_ALLOWED_ORIGINS", "*"),
         ("MCP_ALLOWED_ORIGINS", "null"),
@@ -132,6 +137,8 @@ PLANTED = "planted-secret"
         ("MCP_ALLOWED_ORIGINS", "https://app.example.org/"),
         ("SENTRY_DSN", PLANTED),
         ("SENTRY_DSN", f"https://{PLANTED}.example.org/1"),
+        ("SENTRY_DSN", f"https://key@sentry.example.org:{PLANTED}/1"),
+        ("SENTRY_DSN", f"https://[{PLANTED}@sentry.example.org/1"),
     ],
 )
 def test_a_bad_value_is_named_and_never_repeated(name: str, value: str) -> None:

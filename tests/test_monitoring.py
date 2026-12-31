@@ -220,3 +220,19 @@ def test_sentry_starts_only_with_a_dsn(
     assert not sentry_sdk.get_client().is_active()
     """
     run("", code)
+
+
+def test_a_flood_of_errors_is_cut_to_ten_a_minute(run: Run) -> None:
+    code = """
+    import time
+    real = time.monotonic
+    def flood():
+        for _ in range(25):
+            logging.getLogger("library").error(PLANTED)
+    flood()
+    time.monotonic = lambda: real() + 59
+    flood()
+    time.monotonic = lambda: real() + 61
+    flood()
+    """
+    assert len(events(run(OURS, code))) == 20

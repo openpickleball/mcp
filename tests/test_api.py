@@ -237,6 +237,11 @@ async def test_422_leaves_out_a_field_that_is_not_a_name() -> None:
     assert "value for limit. Check" in str(error)
 
 
+async def test_422_names_a_field_once() -> None:
+    error = await fail(invalid("q", "limit", "q", "q", "limit", "a", "b", "c"))
+    assert "value for q, limit, a, b, c. Check" in str(error)
+
+
 async def test_422_names_at_most_five_fields() -> None:
     error = await fail(invalid(*"abcdefg"))
     assert "value for a, b, c, d, e. Check" in str(error)
@@ -250,6 +255,33 @@ async def test_422_without_usable_fields(body: bytes) -> None:
     error = await fail(httpx2.Response(422, content=body))
     assert error.code == "invalid_input"
     assert str(error) == "OPEN did not accept a value. Check them and try again."
+
+
+@pytest.mark.parametrize("status", [400, 414, 431])
+async def test_other_answers_that_refuse_the_input(status: int) -> None:
+    error = await fail(httpx2.Response(status, content=b"planted"))
+    assert error.code == "invalid_input"
+    assert str(error) == "OPEN did not accept a value. Check them and try again."
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        {"q": "a" * 70_000},
+        # Under the limit until it is encoded.
+        {"q": "\u00e9" * 11_000},
+        {"q": "\ud800"},
+        {"\ud800": "q"},
+    ],
+    ids=["long", "long once encoded", "surrogate", "surrogate name"],
+)
+async def test_a_query_that_cannot_be_an_address(query: dict[str, str]) -> None:
+    transport = RecordingTransport(recorded("player"))
+    async with ApiClient(SETTINGS, transport) as api:
+        with pytest.raises(ApiError) as caught:
+            await api.get("/api/v1/clubs", query=query)
+    assert caught.value.code == "invalid_input"
+    assert transport.requests == []
 
 
 async def test_429_gives_the_wait() -> None:
@@ -286,6 +318,7 @@ NOW = dt.datetime(2026, 12, 31, 12, 0, 0, tzinfo=dt.UTC)
         ("Thu, 31 Dec 2026 11:00:00 GMT", 1),
         ("Thu, 31 Dec 2099 11:00:00 GMT", 86400),
         ("Thu, 99 Dec 2026 11:00:00 GMT", 60),
+        ("Thu, 31 Dec 2026 12:02:00 +99999999999999", 60),
     ],
 )
 async def test_retry_after(value: str | None, seconds: int) -> None:
@@ -298,6 +331,9 @@ async def test_retry_after(value: str | None, seconds: int) -> None:
         recorded("server_error"),
         httpx2.Response(401, json={"message": "planted"}),
         httpx2.Response(204),
+        httpx2.Response(302, headers={"location": "https://planted.example/"}),
+        # The HTTP client reads this address although it follows none.
+        httpx2.Response(302, headers={"location": "//:80"}),
         httpx2.Response(200, content=b"<html>planted</html>"),
         httpx2.Response(200, content=b"\xff\xfe\xfa"),
         httpx2.Response(200, content=b"[" * 200_000),

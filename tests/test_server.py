@@ -167,6 +167,18 @@ async def recovers() -> str:
     return "unreachable"
 
 
+async def recovers_then_crashes() -> str:
+    """Read, fail, and then fail by accident."""
+    await recovers()
+    raise RuntimeError(PLANTED)
+
+
+async def recovers_then_says_no() -> str:
+    """Read, fail, and then fail on purpose."""
+    await recovers()
+    raise ToolError(PLANTED)
+
+
 async def says_no() -> str:
     """Fail on purpose."""
     raise ToolError(PLANTED)
@@ -187,6 +199,8 @@ CASES = [
     ("alpha", {"name": [PLANTED]}, "alpha", "tool_error"),
     ("api_read", {}, "api_read", "rate_limited"),
     ("recovers", {}, "recovers", "ok"),
+    ("recovers_then_crashes", {}, "recovers_then_crashes", "tool_error"),
+    ("recovers_then_says_no", {}, "recovers_then_says_no", "tool_error"),
     ("says_no", {}, "says_no", "tool_error"),
     ("crashes", {}, "crashes", "tool_error"),
     ("protocol_error", {}, "protocol_error", "-32050"),
@@ -204,7 +218,16 @@ async def test_a_tool_call_writes_one_line(
     logged: str,
     result: str,
 ) -> None:
-    every = app(alpha, api_read, recovers, says_no, crashes, protocol_error)
+    every = app(
+        alpha,
+        api_read,
+        recovers,
+        recovers_then_crashes,
+        recovers_then_says_no,
+        says_no,
+        crashes,
+        protocol_error,
+    )
     async with serving(every) as url, client(url) as http:
         answer = await http.post("/mcp", **tool_call(version, name, arguments))
     [line] = tool_lines(lines)
@@ -225,6 +248,23 @@ async def test_malformed_params_write_a_line(lines: list[str], version: str) -> 
     [line] = tool_lines(lines)
     assert (line["tool"], line["result"]) == ("alpha", "-32602")
     assert not [line for line in lines if PLANTED in line]
+
+
+async def test_a_call_without_an_id_writes_no_line(lines: list[str]) -> None:
+    ran: list[bool] = []
+
+    async def runs() -> str:
+        """Say that it ran."""
+        ran.append(True)
+        return ""
+
+    call = tool_call(LEGACY, "runs")
+    del call["json"]["id"]
+    async with serving(app(alpha, runs)) as url, client(url) as http:
+        assert (await http.post("/mcp", **call)).status_code == 202
+        await http.post("/mcp", **tool_call(LEGACY, "alpha", {"name": "a"}))
+    assert ran == []
+    assert [line["tool"] for line in tool_lines(lines)] == ["alpha"]
 
 
 @pytest.mark.parametrize("version", VERSIONS)

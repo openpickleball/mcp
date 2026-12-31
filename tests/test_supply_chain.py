@@ -99,6 +99,11 @@ def test_the_shared_workflows_and_the_hook_are_one_release() -> None:
     assert set(pins) == {hook}
 
 
+def test_the_dockerfile_loads_no_other_syntax() -> None:
+    # This comment makes Docker download an image and build with it.
+    assert not re.search(r"^#\s*syntax\s*=", DOCKERFILE, re.MULTILINE | re.IGNORECASE)
+
+
 def test_the_images_are_pinned_by_digest() -> None:
     images = re.findall(r"^FROM (\S+)", DOCKERFILE, re.MULTILINE)
     assert len(images) == 3

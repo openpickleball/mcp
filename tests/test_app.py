@@ -99,6 +99,10 @@ async def works(http: httpx2.AsyncClient, version: str = MODERN) -> bool:
     return answer.status_code == 200 and "quick" in answer.text
 
 
+def errors(lines: list[str]) -> list[dict[str, Any]]:
+    return [found for line in lines if (found := json.loads(line))["level"] == "ERROR"]
+
+
 # Health
 
 
@@ -343,6 +347,26 @@ async def test_a_client_that_does_not_read(lines: list[str], version: str) -> No
     # the client. 2026-07-28 hands uvicorn the whole answer and is done.
     timed_out = "request_timeout" in [event["event"] for event in events(lines)]
     assert timed_out is (version == LEGACY)
+    assert errors(lines) == []
+
+
+async def test_an_answer_that_stops_for_another_reason_is_an_error(
+    lines: list[str],
+) -> None:
+    async def stops(scope: Scope, receive: Receive, send: Send) -> None:
+        assert scope["type"] == "http"
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"part", "more_body": True})
+
+    app()
+    async with (
+        serving(RequestLimits(stops, Settings())) as url,
+        client(url) as http,
+    ):
+        with pytest.raises(httpx2.RemoteProtocolError):
+            await http.get("/")
+    [error] = errors(lines)
+    assert error["logger"] == "uvicorn.error"
 
 
 @pytest.mark.parametrize("version", VERSIONS)
@@ -435,7 +459,9 @@ async def test_only_http_requests_are_counted() -> None:
     assert seen == ["websocket"]
 
 
-async def test_a_crash_gives_the_slot_back(monkeypatch: pytest.MonkeyPatch) -> None:
+async def test_a_crash_gives_the_slot_back(
+    lines: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
     from mcp.server.transport_security import TransportSecurityMiddleware
 
     broken = app(max_concurrent_requests=1)
@@ -443,5 +469,25 @@ async def test_a_crash_gives_the_slot_back(monkeypatch: pytest.MonkeyPatch) -> N
         with monkeypatch.context() as patch:
             patch.setattr(TransportSecurityMiddleware, "validate_request", None)
             call = tool_call(MODERN, "quick")
-            assert (await http.post("/mcp", **call)).status_code == 500
+            answer = await http.post("/mcp", **call)
+            assert answer.status_code == 500
         assert await works(http)
+    # uvicorn writes this line after the app has ended.
+    [error] = [line for line in errors(lines) if line["logger"] == "uvicorn.error"]
+    assert error["request_id"] == answer.headers["x-request-id"]
+
+
+@pytest.mark.parametrize("path", ["/mcp/", "/health/"])
+@pytest.mark.parametrize(
+    "sent",
+    [{}, {"host": "planted.example"}, {"origin": "https://planted.example"}],
+    ids=["allowed", "host", "origin"],
+)
+async def test_a_final_slash_is_not_found(path: str, sent: dict[str, str]) -> None:
+    call = tool_call(MODERN, "quick")
+    async with serving(app()) as url, client(url) as http:
+        answer = await http.post(
+            path, headers=call["headers"] | sent, json=call["json"]
+        )
+    assert answer.status_code == 404
+    assert "location" not in answer.headers
