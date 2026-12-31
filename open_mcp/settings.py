@@ -5,14 +5,14 @@ secret. The errors are raised outside `except` blocks, so no earlier
 exception that holds the value is attached to them.
 """
 
-import ipaddress
 import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from urllib.parse import urlsplit
+from ipaddress import ip_address
 
-from sentry_sdk.utils import BadDsn, Dsn
+import httpx2
+from sentry_sdk.utils import Dsn
 
 _HOST_NAME = r"(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])"
 _ORIGIN = re.compile(rf"https?://{_HOST_NAME}(?::[0-9]{{1,5}})?")
@@ -125,7 +125,7 @@ class _Reader:
         if not text:
             return default
         items = tuple(item.strip() for item in text.split(",") if item.strip())
-        if not all(pattern.fullmatch(item) for item in items):
+        if not items or not all(pattern.fullmatch(item) for item in items):
             raise SettingsError(name, needs)
         return items
 
@@ -146,31 +146,31 @@ class _Reader:
         return value
 
 
+# Each check below reads the value with the object that will use it later. Those
+# raise more than they document, and always a kind of these.
+_UNREADABLE = (ValueError, httpx2.InvalidURL)
+
+
 def _is_api_origin(value: str) -> bool:
     if not _ORIGIN.fullmatch(value):
         return False
     try:
-        parts = urlsplit(value)
-        port = parts.port
-    except ValueError:
+        url = httpx2.URL(value)
+        # Plain http is only for this machine. Any other name is no address, so
+        # ip_address() refuses it.
+        private = (
+            url.scheme == "https"
+            or url.host == "localhost"
+            or ip_address(url.host).is_loopback
+        )
+    except _UNREADABLE:
         return False
-    if port == 0:
-        return False
-    return parts.scheme == "https" or _is_loopback(parts.hostname or "")
-
-
-def _is_loopback(host: str) -> bool:
-    if host == "localhost":
-        return True
-    try:
-        return ipaddress.ip_address(host).is_loopback
-    except ValueError:
-        return False
+    return private and (url.port is None or 1 <= url.port <= 65535)
 
 
 def _is_dsn(value: str) -> bool:
     try:
         Dsn(value)
-    except BadDsn:
+    except _UNREADABLE:
         return False
     return True

@@ -8,16 +8,44 @@ from typing import Any
 from mcp import MCPError
 from mcp.server.caching import CacheHint
 from mcp.server.context import CallNext, HandlerResult, ServerRequestContext
-from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver import Context, MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
-from mcp.types import INTERNAL_ERROR, INVALID_PARAMS
+from mcp.types import (
+    INTERNAL_ERROR,
+    INVALID_PARAMS,
+    CallToolResult,
+    InputRequiredResult,
+)
 from pydantic import ValidationError
 
 from open_mcp import VERSION
-from open_mcp.logs import ToolOutcome, log_event, tool_outcome
+from open_mcp.api import ApiError
+from open_mcp.logs import ToolOutcome, log_event, note_api_error, tool_outcome
 
 # The tools are the same for everyone, and public in this repository.
 _ONE_HOUR = CacheHint(ttl_ms=3_600_000, scope="public")
+
+
+class OpenServer(MCPServer):
+    """Tells the log line which API error ended a tool, if one did.
+
+    A tool can catch an API error and then fail for another reason, so only the
+    error that leaves the tool counts.
+    """
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: Context[Any, Any] | None = None,
+    ) -> CallToolResult | InputRequiredResult:
+        try:
+            return await super().call_tool(name, arguments, context)
+        except ToolError as error:
+            cause = error.__cause__
+            note_api_error(cause.code if isinstance(cause, ApiError) else None)
+            raise
 
 
 def build_server(tools: Iterable[Tool]) -> MCPServer:
@@ -32,7 +60,7 @@ def build_server(tools: Iterable[Tool]) -> MCPServer:
         # so a request that times out could never give its slot back.
         if not tool.is_async:
             raise ValueError(f"The tool {tool.name} must be an async function.")
-    return MCPServer(
+    return OpenServer(
         "open-mcp",
         title="OPEN",
         version=VERSION,
@@ -53,7 +81,8 @@ class ToolLogMiddleware:
     async def __call__(
         self, ctx: ServerRequestContext[Any, Any], call_next: CallNext
     ) -> HandlerResult:
-        if ctx.method != "tools/call":
+        # A call without an id is a notification, and the SDK runs no tool for it.
+        if ctx.method != "tools/call" or ctx.request_id is None:
             return await call_next(ctx)
         name = await self._registered_name((ctx.params or {}).get("name"))
         outcome = ToolOutcome()

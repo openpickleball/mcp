@@ -30,7 +30,7 @@ request_id: ContextVar[str | None] = ContextVar("request_id", default=None)
 
 @dataclass
 class ToolOutcome:
-    """Carries an API error's code from the API client to the tool call's log line.
+    """Carries an API error's code from the failed tool to the tool call's log line.
 
     A tool can run in another task, whose context is a copy. The object in the
     copy is the same one, so a change to it is seen outside.
@@ -42,7 +42,8 @@ class ToolOutcome:
 tool_outcome: ContextVar[ToolOutcome | None] = ContextVar("tool_outcome", default=None)
 
 
-def note_api_error(code: str) -> None:
+def note_api_error(code: str | None) -> None:
+    """Keep the code of the API error that ended the tool, or None for another."""
     outcome = tool_outcome.get()
     if outcome is not None:
         outcome.api_error = code

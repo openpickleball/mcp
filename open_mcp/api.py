@@ -19,7 +19,6 @@ from typing import Any, Literal, Self
 import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
-from open_mcp.logs import note_api_error
 from open_mcp.settings import Settings
 
 USER_AGENT = "OPEN-mcp"
@@ -140,23 +139,19 @@ class ApiClient:
         `path` fills the names in braces. A query value of `None` is left out.
         Raises `ApiError`, and never tries again.
         """
-        try:
-            url = self._origin + _fill(template, path or {})
-            params = {k: v for k, v in (query or {}).items() if v is not None}
-            return _read(await self._send(url, params))
-        except ApiError as error:
-            note_api_error(error.code)
-            raise
+        address = httpx2.URL(self._origin + _fill(template, path or {}))
+        params = {k: v for k, v in (query or {}).items() if v is not None}
+        return _read(await self._send(_with_query(address, params)))
 
-    async def _send(
-        self, url: str, params: Mapping[str, str | int | bool]
-    ) -> httpx2.Response:
+    async def _send(self, url: httpx2.URL) -> httpx2.Response:
         try:
             async with asyncio.timeout(self._total_timeout):
-                return await self._client.get(url, params=params)
+                return await self._client.get(url)
         except (TimeoutError, httpx2.TimeoutException):
             raise ApiError("timeout", _TIMEOUT) from None
-        except httpx2.RequestError:
+        except (httpx2.RequestError, httpx2.InvalidURL, ValueError):
+            # The client reads the address of a redirect that it does not
+            # follow, and one it cannot read can be a plain ValueError.
             raise ApiError("unavailable", _UNAVAILABLE) from None
 
 
@@ -167,6 +162,18 @@ def _fill(template: str, values: Mapping[str, str]) -> str:
         if not _PATH_VALUE.fullmatch(value):
             raise _invalid_input([name])
     return _PLACEHOLDER.sub(lambda match: values[match[1]], template)
+
+
+def _with_query(
+    address: httpx2.URL, params: Mapping[str, str | int | bool]
+) -> httpx2.URL:
+    if not params:
+        return address
+    try:
+        return address.copy_merge_params(params)
+    except (httpx2.InvalidURL, UnicodeError):
+        # Too long once encoded, or text that UTF-8 cannot hold.
+        raise _invalid_input([]) from None
 
 
 def _read(response: httpx2.Response) -> Any:
@@ -180,7 +187,7 @@ def _read(response: httpx2.Response) -> Any:
             raise ApiError("forbidden", _FORBIDDEN)
         case 404:
             raise ApiError("not_found", _NOT_FOUND)
-        case 422:
+        case 400 | 414 | 422 | 431:
             raise _invalid_input(_field_names(response))
         case 429:
             wait = retry_after_seconds(
@@ -218,7 +225,7 @@ def _field_names(response: httpx2.Response) -> list[str]:
     names = [
         name for name in fields if isinstance(name, str) and _FIELD_NAME.fullmatch(name)
     ]
-    return names[:_MOST_FIELDS]
+    return list(dict.fromkeys(names))[:_MOST_FIELDS]
 
 
 def retry_after_seconds(value: str | None, now: dt.datetime) -> int:
@@ -230,9 +237,9 @@ def retry_after_seconds(value: str | None, now: dt.datetime) -> int:
     else:
         try:
             when = parsedate_to_datetime(text)
-        except ValueError:
+            if when.tzinfo is None:
+                when = when.replace(tzinfo=dt.UTC)
+            seconds = math.ceil((when - now).total_seconds())
+        except (ValueError, OverflowError):
             return _DEFAULT_WAIT
-        if when.tzinfo is None:
-            when = when.replace(tzinfo=dt.UTC)
-        seconds = math.ceil((when - now).total_seconds())
     return min(max(seconds, 1), _LONGEST_WAIT)
