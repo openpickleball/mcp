@@ -4,8 +4,9 @@
     uv run python conformance/run.py 2026-07-28
 
 It starts `serve.py` on a free port, runs every scenario the version requires,
-and exits as the suite does: 0 only when the failures are exactly the ones in
-`expected-failures.<version>.yml`.
+and exits as the suite does: 0 only when the failures it scores are exactly the
+ones in `expected-failures.<version>.yml`. Scenarios it does not score, such as
+optional extensions, can fail without failing the run.
 """
 
 import socket

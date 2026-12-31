@@ -12,7 +12,9 @@ The suite needs a server with tools of its own. `serve.py` puts the MCP SDK's ex
 
 ## Expected failures
 
-`expected-failures.<version>.yml` lists single checks, each with its reason in a comment above it. The suite fails on any other failure, and also when a listed check starts to pass.
+`expected-failures.<version>.yml` lists single checks, each with its reason in a comment above it. The suite fails on any other failure that it scores, and also when a listed check starts to pass.
+
+The suite also runs scenarios that it does not score, such as `tasks-*`, an optional extension. Their checks can fail without failing the run.
 
 ## Files from the MCP Python SDK
 

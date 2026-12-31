@@ -9,7 +9,7 @@ This repository is being set up. The server runs, but it has no tools yet, and t
 - It sends only `GET` requests, only to `/api/v1/` of the OPEN API. It cannot change anything.
 - It keeps nothing: no database, no files, no sessions, no cookies, and no cache of players' data.
 - Its logs and error reports hold no input, no output, no token, and no client address. A log line names the tool, the result, and the time it took.
-- It serves protocol versions 2026-07-28 and 2025-11-25 over Streamable HTTP, at `/mcp`. `GET /health` answers `{"status": "ok"}`.
+- It serves protocol versions 2026-07-28 and 2025-11-25 over Streamable HTTP, at `/mcp`. The SDK also accepts older versions, which nothing here tests. `GET /health` answers `{"status": "ok"}`.
 
 ## Run it
 
@@ -48,11 +48,15 @@ All settings are environment variables. `.env.example` lists them.
 | `SENTRY_DSN` | empty | Error reports start only with a DSN |
 | `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | empty | Labels for the error reports |
 
-A bad value stops the server with a message that names the variable.
+A bad value stops the server with a message that names the variable. A `HOST` that this machine does not have, or a port in use, also stops it, but with an `ERROR` line that names neither. The `server_started` line comes only once the server listens.
+
+### Put a proxy in front
+
+The limits above start when a request's headers are complete. They do not cover a connection that never finishes its headers, that sends nothing, or that never reads its answer. Before anyone else can reach the server, put a proxy in front of it that limits those.
 
 ## Logs
 
-The server writes one JSON object on each line of its standard output. Its own lines have an `event`: `server_started`, `tool_call`, `request_refused`, or `request_timeout`. A line from a library has only the place that wrote it, and the class and place of each exception. The message is left out on purpose, because it can hold a player's data. `request_id` is the same as the `X-Request-ID` header of the answer.
+The server writes one JSON object on each line of its standard output. Its own lines have an `event`: `server_started`, `tool_call`, `request_refused`, or `request_timeout`. A line from a library has only the place that wrote it, and the class and place of each exception. Sentry gets the `ERROR` lines, at most ten in any minute. The message is left out on purpose, because it can hold a player's data. `request_id` is the same as the `X-Request-ID` header of the answer.
 
 ## Contribute
 
