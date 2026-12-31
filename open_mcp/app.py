@@ -21,20 +21,18 @@ from open_mcp.logs import log_event, request_id
 from open_mcp.server import ToolLogMiddleware
 from open_mcp.settings import Settings
 
-# How long a client may take to receive the end of a request that timed out.
+# How long a client may take to receive the last part of a started answer.
 _LAST_SEND_SECONDS = 1
-
-_UNFINISHED = "ASGI callable returned without completing response."
 
 _timed_out: ContextVar[bool] = ContextVar("timed_out", default=False)
 
 
 def _is_news(record: logging.LogRecord) -> bool:
-    """False for uvicorn's error about an answer that this server gave up on.
+    """False for what uvicorn says about a request that this server gave up on.
 
-    That request already has its `request_timeout` line, and is no crash.
+    Its `request_timeout` line already tells what happened, and it is no crash.
     """
-    return not (_timed_out.get() and record.msg == _UNFINISHED)
+    return not _timed_out.get()
 
 
 def build_app(server: MCPServer, settings: Settings) -> Starlette:
@@ -49,7 +47,7 @@ def build_app(server: MCPServer, settings: Settings) -> Starlette:
         ),
     )
 
-    # Also stops the record before Sentry sees it. Adding it again does nothing.
+    # Also stops the records before Sentry sees them. Adding it again does nothing.
     logging.getLogger("uvicorn.error").addFilter(_is_news)
 
     # Starlette does not start a mounted app's own lifespan.
@@ -108,14 +106,16 @@ class RequestLimits:
             elif await self._times_out(scope, receive, answer.send):
                 event = "request_timeout"
                 _timed_out.set(True)
-                await self._finish(scope, receive, answer)
         finally:
-            if event == "request_timeout" or (answer.status or 0) >= 400:
+            status = answer.status or (504 if event == "request_timeout" else 0)
+            if event == "request_timeout" or status >= 400:
                 log_event(
                     event,
-                    result=str(answer.status),
+                    result=str(status),
                     duration_ms=round((time.perf_counter() - start) * 1000),
                 )
+        if event == "request_timeout":
+            await self._finish(scope, receive, answer)
 
     async def _times_out(self, scope: Scope, receive: Receive, send: Send) -> bool:
         """Run the request in a slot. The time covers the body and the answer."""
@@ -131,18 +131,25 @@ class RequestLimits:
         return limit.expired()
 
     async def _finish(self, scope: Scope, receive: Receive, answer: "_Answer") -> None:
-        # A client that does not read would hold this for ever.
-        with suppress(TimeoutError):
-            async with asyncio.timeout(_LAST_SEND_SECONDS):
-                if answer.status is None:
-                    refusal = _refusal(504, "The request took too long.")
-                    await refusal(scope, receive, answer.send)
-                elif not answer.finished:
+        """Send what is missing. The request holds no slot any more."""
+        if answer.status is None:
+            # No time limit: it can wait behind an answer that the client does not
+            # read, and uvicorn would wait as long to send an error of its own.
+            refusal = _refusal(504, "The request took too long.")
+            await refusal(scope, receive, answer.send)
+        elif not answer.finished:
+            # uvicorn closes the connection if the client does not read in time.
+            with suppress(TimeoutError):
+                async with asyncio.timeout(_LAST_SEND_SECONDS):
                     await answer.send({"type": "http.response.body", "body": b""})
 
 
 class _Answer:
-    """Adds the request id to an answer, and knows how far the answer got."""
+    """Adds the request id to an answer, and knows how far the answer got.
+
+    uvicorn waits for room before it takes a message, so a message counts only
+    when `send` has returned. One that was stopped while it waited was not sent.
+    """
 
     def __init__(self, send: Send, rid: str) -> None:
         self._send = send
@@ -152,11 +159,12 @@ class _Answer:
 
     async def send(self, message: Message) -> None:
         if message["type"] == "http.response.start":
-            self.status = message["status"]
             MutableHeaders(scope=message)["X-Request-ID"] = self._rid
+        await self._send(message)
+        if message["type"] == "http.response.start":
+            self.status = message["status"]
         elif message["type"] == "http.response.body":
             self.finished = not message.get("more_body", False)
-        await self._send(message)
 
 
 def _refusal(status: int, text: str) -> JSONResponse:
