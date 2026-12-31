@@ -6,6 +6,9 @@ the text of messages and exceptions. Everything that collects is off here, and
 """
 
 import logging
+import threading
+import time
+from collections import deque
 from typing import TYPE_CHECKING, Any
 
 import sentry_sdk
@@ -46,6 +49,12 @@ _EVENT_FIELDS = (
 _FRAME_FIELDS = ("filename", "abs_path", "function", "module", "lineno", "in_app")
 
 
+_MOST_EVENTS = 10
+_PER_SECONDS = 60
+_sent: deque[float] = deque(maxlen=_MOST_EVENTS)
+_sent_lock = threading.Lock()
+
+
 def init_sentry(settings: Settings, transport: Transport | None = None) -> None:
     """Start Sentry if there is a DSN. Call it after `configure_logging`.
 
@@ -84,7 +93,13 @@ def init_sentry(settings: Settings, transport: Transport | None = None) -> None:
 
 
 def before_send(event: "Event", hint: "Hint") -> "Event | None":
-    """A new event with known fields only. Sentry sends nothing if this raises."""
+    """A new event with known fields only. Sentry sends nothing if this raises.
+
+    A flood of errors would use up the quota that other errors need, so the rest
+    of a minute's events are dropped. The logs keep every record.
+    """
+    if not _may_send():
+        return None
     source: dict[str, Any] = dict(event)
     safe: dict[str, Any] = {
         name: source[name] for name in _EVENT_FIELDS if source.get(name)
@@ -100,6 +115,15 @@ def before_send(event: "Event", hint: "Hint") -> "Event | None":
         safe["message"] = f"{hint['log_record'].name} at {where(hint['log_record'])}"
     result: Event = safe  # type: ignore[assignment]  # built from an Event's own keys
     return result
+
+
+def _may_send() -> bool:
+    now = time.monotonic()
+    with _sent_lock:
+        if len(_sent) == _MOST_EVENTS and now - _sent[0] < _PER_SECONDS:
+            return False
+        _sent.append(now)
+        return True
 
 
 def _exception(value: dict[str, Any]) -> dict[str, Any]:

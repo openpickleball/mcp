@@ -1,7 +1,10 @@
 """Start the server: `python -m open_mcp`."""
 
 import os
+import signal
+import socket
 import sys
+from types import FrameType
 
 import sentry_sdk
 import uvicorn
@@ -15,6 +18,17 @@ from open_mcp.settings import Settings, SettingsError
 
 # How long open requests may take to end when the server stops.
 _SHUTDOWN_SECONDS = 10
+
+
+class _Server(uvicorn.Server):
+    async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+        await super().startup(sockets)
+        # A port in use has ended the process by now.
+        log_event("server_started")
+
+
+def _stop(number: int, frame: FrameType | None) -> None:
+    sys.exit(0)
 
 
 def serve(app: ASGIApp, settings: Settings) -> None:
@@ -32,9 +46,13 @@ def serve(app: ASGIApp, settings: Settings) -> None:
         ws="none",
         timeout_graceful_shutdown=_SHUTDOWN_SECONDS,
     )
-    log_event("server_started")
+    # uvicorn stops cleanly at these signals, puts these handlers back, and sends
+    # itself the signal again. Python's own handlers would then end the process
+    # with an error, or before the last reports are sent.
+    signal.signal(signal.SIGINT, _stop)
+    signal.signal(signal.SIGTERM, _stop)
     try:
-        uvicorn.Server(config).run()
+        _Server(config).run()
     finally:
         sentry_sdk.flush(timeout=2)
 

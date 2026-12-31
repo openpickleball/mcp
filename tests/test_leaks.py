@@ -6,6 +6,7 @@ the libraries' defaults, which shows that the test can fail.
 """
 
 import json
+import os
 import re
 import signal
 import socket
@@ -99,6 +100,8 @@ def written(mode: str, version: str, tmp_path: Path) -> Written:
     server = subprocess.Popen(
         [sys.executable, "-m", "tests.leak_server", mode, str(port), str(envelopes)],
         cwd=ROOT,
+        # Sentry prints advice at exit when it finds a coding agent's variables.
+        env=os.environ | {"SENTRY_AGENT_HINTS": "0"},
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
         text=True,

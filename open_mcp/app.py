@@ -1,10 +1,12 @@
 """The HTTP app: MCP at `/mcp` behind limits, and a health check outside them."""
 
 import asyncio
+import logging
 import time
 import uuid
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from contextvars import ContextVar
 
 from mcp.server.mcpserver import MCPServer
 from mcp.server.transport_security import TransportSecuritySettings
@@ -22,6 +24,18 @@ from open_mcp.settings import Settings
 # How long a client may take to receive the end of a request that timed out.
 _LAST_SEND_SECONDS = 1
 
+_UNFINISHED = "ASGI callable returned without completing response."
+
+_timed_out: ContextVar[bool] = ContextVar("timed_out", default=False)
+
+
+def _is_news(record: logging.LogRecord) -> bool:
+    """False for uvicorn's error about an answer that this server gave up on.
+
+    That request already has its `request_timeout` line, and is no crash.
+    """
+    return not (_timed_out.get() and record.msg == _UNFINISHED)
+
 
 def build_app(server: MCPServer, settings: Settings) -> Starlette:
     """Serve an MCP server without sessions, and log its tool calls."""
@@ -35,19 +49,27 @@ def build_app(server: MCPServer, settings: Settings) -> Starlette:
         ),
     )
 
+    # Also stops the record before Sentry sees it. Adding it again does nothing.
+    logging.getLogger("uvicorn.error").addFilter(_is_news)
+
     # Starlette does not start a mounted app's own lifespan.
     @asynccontextmanager
     async def lifespan(_: Starlette) -> AsyncIterator[None]:
         async with mcp.router.lifespan_context(mcp):
             yield
 
-    return Starlette(
+    app = Starlette(
         routes=[
             Route("/health", _health, methods=["GET"]),
             Mount("/", RequestLimits(mcp, settings)),
         ],
         lifespan=lifespan,
     )
+    # A redirect to the path without its final slash would name the caller's
+    # Host, and would come before the Host and Origin checks.
+    mcp.router.redirect_slashes = False
+    app.router.redirect_slashes = False
+    return app
 
 
 async def _health(request: Request) -> JSONResponse:
@@ -70,7 +92,11 @@ class RequestLimits:
             await self._app(scope, receive, send)
             return
         rid = str(uuid.uuid4())
-        token = request_id.set(rid)
+        # Not reset at the end: uvicorn runs each request in its own task, and logs
+        # an exception that leaves this app in that task. So both are set here,
+        # since the next request's task can start with a copy of this one's.
+        request_id.set(rid)
+        _timed_out.set(False)
         answer = _Answer(send, rid)
         start = time.perf_counter()
         event = "request_refused"
@@ -81,6 +107,7 @@ class RequestLimits:
                 )
             elif await self._times_out(scope, receive, answer.send):
                 event = "request_timeout"
+                _timed_out.set(True)
                 await self._finish(scope, receive, answer)
         finally:
             if event == "request_timeout" or (answer.status or 0) >= 400:
@@ -89,7 +116,6 @@ class RequestLimits:
                     result=str(answer.status),
                     duration_ms=round((time.perf_counter() - start) * 1000),
                 )
-            request_id.reset(token)
 
     async def _times_out(self, scope: Scope, receive: Receive, send: Send) -> bool:
         """Run the request in a slot. The time covers the body and the answer."""
