@@ -1,0 +1,27 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.coverage
+.coverage.*
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+
+# The conformance suite
+node_modules/
+/conformance/results/
+
+# Local settings and data. Never commit real player data.
+.env
+.env.*
+!.env.example
+*.sqlite3
+/var/
+
+# Editors and tools
+.idea/
+.vscode/
+.DS_Store
+.claude/worktrees/
+.claude/settings.local.json

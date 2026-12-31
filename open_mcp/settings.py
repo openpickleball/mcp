@@ -1,0 +1,176 @@
+"""Settings from environment variables.
+
+An error names the variable and never its value, since a value can be a
+secret. The errors are raised outside `except` blocks, so no earlier
+exception that holds the value is attached to them.
+"""
+
+import ipaddress
+import math
+import re
+from collections.abc import Mapping
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+from sentry_sdk.utils import BadDsn, Dsn
+
+_HOST_NAME = r"(?:[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?|\[[0-9A-Fa-f:.]+\])"
+_ORIGIN = re.compile(rf"https?://{_HOST_NAME}(?::[0-9]{{1,5}})?")
+_ALLOWED_HOST = re.compile(rf"{_HOST_NAME}(?::(?:[0-9]{{1,5}}|\*))?")
+# The SDK also takes `<scheme>://*` for a scheme that is not http or https,
+# such as a browser extension's.
+_ALLOWED_ORIGIN = re.compile(
+    rf"[A-Za-z][A-Za-z0-9+.-]*://{_ALLOWED_HOST.pattern}|(?!https?:)[a-z][a-z0-9+.-]*://\*"
+)
+
+
+class SettingsError(ValueError):
+    """A variable has a value the server cannot use."""
+
+    def __init__(self, name: str, needs: str) -> None:
+        super().__init__(f"{name} must be {needs}.")
+
+
+@dataclass(frozen=True)
+class Settings:
+    """Everything that can be set, with its default."""
+
+    api_origin: str = "http://localhost:8000"
+    host: str = "127.0.0.1"
+    port: int = 8080
+    allowed_hosts: tuple[str, ...] = ("localhost:*", "127.0.0.1:*", "[::1]:*")
+    allowed_origins: tuple[str, ...] = ()
+    max_request_bytes: int = 65536
+    max_concurrent_requests: int = 32
+    request_timeout: float = 30
+    api_connect_timeout: float = 3
+    api_read_timeout: float = 10
+    api_total_timeout: float = 15
+    sentry_dsn: str = field(default="", repr=False)
+    sentry_environment: str = ""
+    sentry_release: str = ""
+
+    @classmethod
+    def from_env(cls, environ: Mapping[str, str]) -> "Settings":
+        """Read the variables. One that is missing or empty has its default."""
+        env = _Reader(environ)
+        return cls(
+            api_origin=env.api_origin("OPEN_API_BASE_URL", cls.api_origin),
+            host=env.text("HOST", cls.host),
+            port=env.whole("PORT", cls.port, most=65535),
+            allowed_hosts=env.items(
+                "MCP_ALLOWED_HOSTS",
+                cls.allowed_hosts,
+                _ALLOWED_HOST,
+                "a comma separated list of hosts, such as mcp.example.org or localhost:*",
+            ),
+            allowed_origins=env.items(
+                "MCP_ALLOWED_ORIGINS",
+                cls.allowed_origins,
+                _ALLOWED_ORIGIN,
+                "a comma separated list of origins, such as https://app.example.org",
+            ),
+            max_request_bytes=env.whole("MAX_REQUEST_BYTES", cls.max_request_bytes),
+            max_concurrent_requests=env.whole(
+                "MAX_CONCURRENT_REQUESTS", cls.max_concurrent_requests
+            ),
+            request_timeout=env.seconds("REQUEST_TIMEOUT_SECONDS", cls.request_timeout),
+            api_connect_timeout=env.seconds(
+                "API_CONNECT_TIMEOUT_SECONDS", cls.api_connect_timeout
+            ),
+            api_read_timeout=env.seconds(
+                "API_READ_TIMEOUT_SECONDS", cls.api_read_timeout
+            ),
+            api_total_timeout=env.seconds(
+                "API_TOTAL_TIMEOUT_SECONDS", cls.api_total_timeout
+            ),
+            sentry_dsn=env.dsn("SENTRY_DSN"),
+            sentry_environment=env.text("SENTRY_ENVIRONMENT", ""),
+            sentry_release=env.text("SENTRY_RELEASE", ""),
+        )
+
+
+class _Reader:
+    def __init__(self, environ: Mapping[str, str]) -> None:
+        self._environ = environ
+
+    def text(self, name: str, default: str) -> str:
+        return self._environ.get(name, "").strip() or default
+
+    def whole(self, name: str, default: int, most: int = 2**31) -> int:
+        text = self.text(name, str(default))
+        value = int(text) if re.fullmatch(r"[0-9]{1,10}", text) else 0
+        if not 1 <= value <= most:
+            raise SettingsError(name, f"a whole number from 1 to {most}")
+        return value
+
+    def seconds(self, name: str, default: float) -> float:
+        text = self.text(name, str(default))
+        try:
+            value = float(text)
+        except ValueError:
+            value = 0
+        if not (math.isfinite(value) and value > 0):
+            raise SettingsError(name, "a number of seconds above 0")
+        return value
+
+    def items(
+        self,
+        name: str,
+        default: tuple[str, ...],
+        pattern: re.Pattern[str],
+        needs: str,
+    ) -> tuple[str, ...]:
+        text = self.text(name, "")
+        if not text:
+            return default
+        items = tuple(item.strip() for item in text.split(",") if item.strip())
+        if not all(pattern.fullmatch(item) for item in items):
+            raise SettingsError(name, needs)
+        return items
+
+    def api_origin(self, name: str, default: str) -> str:
+        value = self.text(name, default).lower()
+        if not _is_api_origin(value):
+            raise SettingsError(
+                name,
+                "an origin with no path, such as https://api.example.org. "
+                "http is only for a loopback host",
+            )
+        return value
+
+    def dsn(self, name: str) -> str:
+        value = self.text(name, "")
+        if value and not _is_dsn(value):
+            raise SettingsError(name, "a Sentry DSN")
+        return value
+
+
+def _is_api_origin(value: str) -> bool:
+    if not _ORIGIN.fullmatch(value):
+        return False
+    try:
+        parts = urlsplit(value)
+        port = parts.port
+    except ValueError:
+        return False
+    if port == 0:
+        return False
+    return parts.scheme == "https" or _is_loopback(parts.hostname or "")
+
+
+def _is_loopback(host: str) -> bool:
+    if host == "localhost":
+        return True
+    try:
+        return ipaddress.ip_address(host).is_loopback
+    except ValueError:
+        return False
+
+
+def _is_dsn(value: str) -> bool:
+    try:
+        Dsn(value)
+    except BadDsn:
+        return False
+    return True

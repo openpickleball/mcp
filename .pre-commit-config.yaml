@@ -1,0 +1,44 @@
+# Install the hooks with: uv run pre-commit install
+# ruff and mypy run through uv, so their versions come from uv.lock.
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        # Copies of other projects' files stay as their authors wrote them.
+        exclude: ^(LICENSE|conformance/(LICENSE|everything_server\.py))$
+      - id: end-of-file-fixer
+        exclude: ^(LICENSE|conformance/(LICENSE|everything_server\.py))$
+      - id: check-added-large-files
+      - id: detect-private-key
+      - id: check-merge-conflict
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+
+  # The organization's commit message rules, as the pull request check runs them.
+  - repo: https://github.com/openpickleball/.github
+    rev: fd1961975359c6d320ad9565435f6b76e6bc49ca # v1.1.0
+    hooks:
+      - id: commit-message
+
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: ruff check
+        entry: uv run --locked ruff check --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: ruff-format
+        name: ruff format
+        entry: uv run --locked ruff format --force-exclude
+        language: system
+        types_or: [python, pyi]
+      - id: mypy
+        name: mypy
+        entry: uv run --locked mypy .
+        language: system
+        types_or: [python, pyi]
+        pass_filenames: false
