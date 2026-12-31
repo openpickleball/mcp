@@ -223,7 +223,7 @@ async def test_422_names_the_fields() -> None:
     error = await fail(recorded("invalid_input"))
     assert error.code == "invalid_input"
     assert str(error) == (
-        "OPEN did not accept the value for query.limit, query.team[0]. "
+        "OPEN did not accept the value for query.limit, query.team.0. "
         "Check it and try again."
     )
 

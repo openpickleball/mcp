@@ -6,7 +6,7 @@
     "message": "planted-api-message",
     "errors": [
       {"field": "query.limit", "code": "too_large", "message": "planted-field-message"},
-      {"field": "query.team[0]", "code": "invalid", "message": "planted-field-message"}
+      {"field": "query.team.0", "code": "invalid", "message": "planted-field-message"}
     ]
   }
 }
