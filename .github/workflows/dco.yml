@@ -1,0 +1,33 @@
+name: DCO
+
+on:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  sign-off:
+    name: sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Every commit has a Signed-off-by line
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          commits="$(git rev-list --no-merges "$BASE..$HEAD")"
+          missing=0
+          for commit in $commits; do
+            trailer="$(git show -s --format='%(trailers:key=Signed-off-by,valueonly)' "$commit")"
+            if ! grep -qE '^.+ <[^<> ]+@[^<> ]+>$' <<< "$trailer"; then
+              echo "$commit has no Signed-off-by line. Add it with: git commit --amend -s"
+              missing=1
+            fi
+          done
+          exit "$missing"

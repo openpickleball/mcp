@@ -1,0 +1,8 @@
+# Known vulnerabilities that are accepted for a while. The audit fails when the
+# date of one has passed (scripts/audit_dependencies.py).
+#
+# [[exception]]
+# id = "GHSA-xxxx-xxxx-xxxx"
+# package = "example"
+# reason = "Why it does not matter here."
+# expires = 2027-01-31

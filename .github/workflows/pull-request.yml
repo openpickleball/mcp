@@ -1,0 +1,19 @@
+name: Pull request
+
+# Checks the commit messages and the description with the organization's shared
+# workflow. "edited" runs it again when the title or description changes.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: pull-request-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  pull-request:
+    uses: openpickleball/.github/.github/workflows/pull-request.yml@fd1961975359c6d320ad9565435f6b76e6bc49ca # v1.1.0
