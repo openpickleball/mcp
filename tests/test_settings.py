@@ -107,6 +107,7 @@ PLANTED = "planted-secret"
         ("OPEN_API_BASE_URL", "https://exam ple.org"),
         ("OPEN_API_BASE_URL", "https://example.org\\@other.example"),
         ("OPEN_API_BASE_URL", "https://example.org:99999"),
+        ("OPEN_API_BASE_URL", "https://example.org:0"),
         ("OPEN_API_BASE_URL", f"https://[{PLANTED}"),
         ("OPEN_API_BASE_URL", f"ftp://{PLANTED}"),
         ("OPEN_API_BASE_URL", PLANTED),

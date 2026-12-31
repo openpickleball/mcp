@@ -1,0 +1,252 @@
+"""The tool list is fixed, and each tool call writes one safe log line."""
+
+import json
+import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
+
+import pytest
+from mcp import Client, MCPError
+from mcp.server.mcpserver.exceptions import ToolError
+from mcp.server.mcpserver.tools import Tool
+from mcp.types import CallToolResult, TextContent
+from starlette.applications import Starlette
+
+from open_mcp.api import ApiClient, ApiError
+from open_mcp.app import build_app
+from open_mcp.server import build_server
+from open_mcp.settings import Settings
+from tests.api_stub import RecordingTransport, recorded
+from tests.serving import (
+    LEGACY,
+    MODERN,
+    VERSIONS,
+    body,
+    client,
+    headers,
+    serving,
+    tool_call,
+)
+from tests.test_logs import Capture
+
+pytestmark = pytest.mark.anyio
+
+PLANTED = "planted-text"
+
+
+async def alpha(name: str) -> str:
+    """Say a name."""
+    return f"alpha {name}"
+
+
+async def beta(count: int) -> dict[str, int]:
+    """Give a count back."""
+    return {"count": count}
+
+
+async def gamma() -> str:
+    """Do nothing."""
+    return "gamma"
+
+
+def tools(*functions: Any) -> list[Tool]:
+    return [Tool.from_function(function) for function in functions]
+
+
+def app(*functions: Any, settings: Settings | None = None) -> Starlette:
+    return build_app(build_server(tools(*functions)), settings or Settings())
+
+
+@pytest.fixture
+def lines(capture_logs: Capture) -> list[str]:
+    return capture_logs.lines
+
+
+@pytest.fixture
+def capture_logs(monkeypatch: pytest.MonkeyPatch) -> Capture:
+    handler = Capture()
+    root = logging.getLogger()
+    monkeypatch.setattr(root, "handlers", [handler])
+    logging.getLogger("open_mcp").setLevel(logging.INFO)
+    return handler
+
+
+def tool_lines(lines: list[str]) -> list[dict[str, Any]]:
+    found = [json.loads(line) for line in lines]
+    return [line for line in found if line.get("event") == "tool_call"]
+
+
+@asynccontextmanager
+async def connected(url: str, version: str) -> AsyncIterator[Client]:
+    mode = "legacy" if version == LEGACY else MODERN
+    async with Client(f"{url}/mcp", mode=mode) as session:
+        yield session
+
+
+async def listed(app: Starlette, version: str) -> bytes:
+    async with serving(app) as url, client(url) as http:
+        answer = await http.post(
+            "/mcp",
+            headers=headers(version, "tools/list"),
+            json=body(version, "tools/list"),
+        )
+        assert answer.status_code == 200
+        return answer.content
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_the_tool_list_has_a_fixed_order(version: str) -> None:
+    first = await listed(app(gamma, alpha, beta), version)
+    assert first == await listed(app(beta, gamma, alpha), version)
+    assert first.index(b'"alpha"') < first.index(b'"beta"') < first.index(b'"gamma"')
+
+
+async def test_the_tool_list_can_be_cached_by_everyone() -> None:
+    result = json.loads(await listed(app(alpha), MODERN))["result"]
+    assert result["ttlMs"] == 3_600_000
+    assert result["cacheScope"] == "public"
+
+
+async def test_discover_can_be_cached_by_everyone() -> None:
+    async with serving(app(alpha)) as url, client(url) as http:
+        answer = await http.post(
+            "/mcp",
+            headers=headers(MODERN, "server/discover"),
+            json=body(MODERN, "server/discover"),
+        )
+    result = answer.json()["result"]
+    assert (result["ttlMs"], result["cacheScope"]) == (3_600_000, "public")
+
+
+async def test_subscriptions_are_not_served() -> None:
+    async with serving(app(alpha)) as url, client(url) as http:
+        answer = await http.post(
+            "/mcp",
+            headers=headers(MODERN, "subscriptions/listen"),
+            json=body(MODERN, "subscriptions/listen", {"notifications": {}}),
+        )
+    assert answer.json()["error"]["code"] == -32601
+
+
+async def test_two_tools_with_one_name_are_refused() -> None:
+    with pytest.raises(ValueError, match="alpha"):
+        build_server(tools(alpha, beta, alpha))
+
+
+async def test_a_tool_that_blocks_a_thread_is_refused() -> None:
+    def blocking() -> str:
+        return ""
+
+    with pytest.raises(ValueError, match="blocking"):
+        build_server(tools(blocking))
+
+
+async def api_read() -> str:
+    """Read from an API that says no."""
+    transport = RecordingTransport(recorded("rate_limited"))
+    async with ApiClient(Settings(), transport) as api:
+        try:
+            await api.get("/api/v1/clubs")
+        finally:
+            api_requests.append(len(transport.requests))
+    return "unreachable"
+
+
+api_requests: list[int] = []
+
+
+async def recovers() -> str:
+    """Read, fail, and answer anyway."""
+    transport = RecordingTransport(recorded("not_found"))
+    async with ApiClient(Settings(), transport) as api:
+        try:
+            await api.get("/api/v1/clubs")
+        except ApiError:
+            return "nothing there"
+    return "unreachable"
+
+
+async def says_no() -> str:
+    """Fail on purpose."""
+    raise ToolError(PLANTED)
+
+
+async def crashes() -> str:
+    """Fail by accident."""
+    raise RuntimeError(PLANTED)
+
+
+async def protocol_error() -> str:
+    """Answer with a JSON-RPC error."""
+    raise MCPError(code=-32050, message=PLANTED)
+
+
+CASES = [
+    ("alpha", {"name": PLANTED}, "alpha", "ok"),
+    ("alpha", {"name": [PLANTED]}, "alpha", "tool_error"),
+    ("api_read", {}, "api_read", "rate_limited"),
+    ("recovers", {}, "recovers", "ok"),
+    ("says_no", {}, "says_no", "tool_error"),
+    ("crashes", {}, "crashes", "tool_error"),
+    ("protocol_error", {}, "protocol_error", "-32050"),
+    (PLANTED, {}, "unknown", "tool_error"),
+]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(("name", "arguments", "logged", "result"), CASES)
+async def test_a_tool_call_writes_one_line(
+    lines: list[str],
+    version: str,
+    name: str,
+    arguments: dict[str, Any],
+    logged: str,
+    result: str,
+) -> None:
+    every = app(alpha, api_read, recovers, says_no, crashes, protocol_error)
+    async with serving(every) as url, client(url) as http:
+        answer = await http.post("/mcp", **tool_call(version, name, arguments))
+    [line] = tool_lines(lines)
+    assert (line["tool"], line["result"]) == (logged, result)
+    assert isinstance(line["duration_ms"], int)
+    assert line["request_id"] == answer.headers["x-request-id"]
+    assert not [line for line in lines if PLANTED in line]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_malformed_params_write_a_line(lines: list[str], version: str) -> None:
+    async with serving(app(alpha)) as url, client(url) as http:
+        await http.post(
+            "/mcp",
+            headers=headers(version, "tools/call", "alpha"),
+            json=body(version, "tools/call", {"name": "alpha", "arguments": PLANTED}),
+        )
+    [line] = tool_lines(lines)
+    assert (line["tool"], line["result"]) == ("alpha", "-32602")
+    assert not [line for line in lines if PLANTED in line]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_a_429_is_one_tool_error_with_the_wait(version: str) -> None:
+    api_requests.clear()
+    async with serving(app(api_read)) as url, connected(url, version) as session:
+        result = await session.call_tool("api_read", {})
+    assert isinstance(result, CallToolResult)
+    assert result.is_error
+    [content] = result.content
+    assert isinstance(content, TextContent)
+    assert "Wait 42 seconds" in content.text
+    assert api_requests == [1]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_the_sdk_client_can_call_a_tool(version: str) -> None:
+    async with serving(app(alpha, beta)) as url, connected(url, version) as session:
+        assert [tool.name for tool in (await session.list_tools()).tools] == [
+            "alpha",
+            "beta",
+        ]
+        result = await session.call_tool("beta", {"count": 3})
+    assert isinstance(result, CallToolResult)
+    assert result.structured_content == {"count": 3}

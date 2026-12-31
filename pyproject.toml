@@ -44,8 +44,9 @@ ignore = ["E501"]
 
 [tool.ruff.lint.per-file-ignores]
 # Off in tests only: pytest asserts (S101), made-up passwords and tokens
-# (S105, S106), and fixed commands (S603, S607).
-"tests/**" = ["S101", "S105", "S106", "S603", "S607"]
+# (S105, S106), fixed commands (S603, S607), and waiting for another
+# process or socket in a loop (ASYNC110).
+"tests/**" = ["S101", "S105", "S106", "S603", "S607", "ASYNC110"]
 
 [tool.mypy]
 python_version = "3.13"
@@ -69,6 +70,9 @@ filterwarnings = ["error"]
 [tool.coverage.run]
 source = ["open_mcp", "scripts"]
 branch = true
+# Tests that need a process of their own count too, also when a signal ends it.
+patch = ["subprocess"]
+sigterm = true
 
 [tool.coverage.report]
 show_missing = true
