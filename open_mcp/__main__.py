@@ -16,8 +16,9 @@ from open_mcp.monitoring import init_sentry
 from open_mcp.server import build_server
 from open_mcp.settings import Settings, SettingsError
 
-# How long open requests may take to end when the server stops.
-_SHUTDOWN_SECONDS = 10
+# How long open requests may take to end when the server stops. `docker stop`
+# kills after 10 seconds, and the last error reports need some of them.
+_SHUTDOWN_SECONDS = 5
 
 
 class _Server(uvicorn.Server):
