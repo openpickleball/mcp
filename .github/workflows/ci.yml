@@ -108,7 +108,16 @@ jobs:
           docker run --rm open-mcp:ci sh -c
           'test -f LICENSE && test "$(ls -A)" = "$(printf ".venv\nLICENSE\nopen_mcp")"
           && test ! -e open_mcp/.env && ! command -v uv && ! command -v git'
-      - name: It holds only the locked packages that are not for development
+      - name: The image's own Python has no packages, no pip, and no ensurepip
+        run: |
+          docker run --rm open-mcp:ci /usr/local/bin/python3.13 -c '
+          import importlib.metadata, importlib.util, shutil, sys
+          found = [each.name for each in importlib.metadata.distributions()]
+          found += [name for name in ("pip", "ensurepip") if importlib.util.find_spec(name)]
+          found += [name for name in ("pip", "pip3", "pip3.13") if shutil.which(name)]
+          sys.exit(f"Not allowed: {found}" if found else 0)
+          '
+      - name: The server's environment has only locked packages, none for development
         run: |
           docker run --rm open-mcp:ci python -c '
           import importlib.metadata, re

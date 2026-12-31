@@ -1,5 +1,3 @@
-# syntax=docker/dockerfile:1
-
 # Images are pinned by tag and digest. Dependabot updates the digests. Both
 # Python stages use the same one, because the second runs the first's packages.
 
@@ -19,6 +17,9 @@ ENV PATH=/app/.venv/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     HOST=0.0.0.0
+# The server installs nothing, so the image has nothing to install with.
+RUN /usr/local/bin/python3.13 -m pip uninstall --yes --root-user-action=ignore pip \
+    && rm -r /usr/local/lib/python3.13/ensurepip
 WORKDIR /app
 # Owned by root, so the server's user cannot change its own code.
 COPY --from=build /app/.venv .venv
