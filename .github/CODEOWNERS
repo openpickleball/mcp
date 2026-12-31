@@ -1,0 +1,9 @@
+# The last rule that matches a path wins. A test checks that each path exists.
+* @openpickleball/maintainers
+
+# What may leave this server: requests to the API, logs, and error reports.
+/open_mcp/api.py @openpickleball/maintainers
+/open_mcp/logs.py @openpickleball/maintainers
+/open_mcp/monitoring.py @openpickleball/maintainers
+
+/.github/ @openpickleball/maintainers

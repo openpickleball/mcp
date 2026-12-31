@@ -1,0 +1,80 @@
+[project]
+name = "open-mcp"
+version = "0.1.0"
+description = "A read-only MCP server for OPEN, the Open Pickleball Evaluation Network."
+readme = "README.md"
+license = "Apache-2.0"
+requires-python = ">=3.13"
+dependencies = [
+    "httpx2>=2.18",
+    "mcp>=2.4.1,<3",
+    "sentry-sdk>=3.1,<4",
+    "starlette>=1.11",
+    "uvicorn>=0.58",
+]
+
+[dependency-groups]
+dev = [
+    "mypy>=2.4.1",
+    "pip-audit>=2.10.1",
+    "pre-commit>=4.7.0",
+    "pytest>=9.2.0",
+    "pytest-cov>=7.1.0",
+    "pyyaml>=6.0.3",
+    "ruff>=0.17.4",
+    "types-pyyaml>=6.0.12.20261111",
+]
+
+# An application, not a library: uv installs its packages, never the project.
+[tool.uv]
+package = false
+
+[tool.ruff]
+target-version = "py313"
+# everything_server.py is a copy of another project's file, kept unchanged.
+# Markdown is left out because the pre-commit hook checks Python files only.
+extend-exclude = ["conformance/everything_server.py", "*.md"]
+
+[tool.ruff.lint]
+# S holds the security rules. A finding that is not a problem is marked on
+# its line with the reason, "# noqa: S603 - why".
+select = ["E", "W", "F", "I", "B", "UP", "S", "SIM", "PT", "RUF", "ASYNC"]
+# The formatter owns line length. What is left are long strings.
+ignore = ["E501"]
+
+[tool.ruff.lint.per-file-ignores]
+# Off in tests only: pytest asserts (S101), made-up passwords and tokens
+# (S105, S106), fixed commands (S603, S607), and waiting for another
+# process or socket in a loop (ASYNC110).
+"tests/**" = ["S101", "S105", "S106", "S603", "S607", "ASYNC110"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+warn_unreachable = true
+exclude_gitignore = true
+# conformance/ and scripts/ are folders of modules without an __init__.py.
+explicit_package_bases = true
+exclude = ["^conformance/everything_server\\.py$"]
+
+[[tool.mypy.overrides]]
+# conformance/serve.py imports it. mypy checks none of its lines.
+module = ["conformance.everything_server"]
+follow_imports = "skip"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+addopts = ["--cov", "--cov-report=term-missing"]
+filterwarnings = ["error"]
+
+[tool.coverage.run]
+source = ["open_mcp", "scripts"]
+branch = true
+# Tests that need a process of their own count too, also when a signal ends it.
+patch = ["subprocess"]
+sigterm = true
+
+[tool.coverage.report]
+show_missing = true
+fail_under = 95

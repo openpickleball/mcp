@@ -1,0 +1,140 @@
+name: CI
+
+# No paths filter: a required check that is skipped blocks the pull request.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run ruff check .
+      - run: uv run ruff format --check .
+      # The other hooks. ruff and mypy have steps of their own.
+      - run: uv run pre-commit run --all-files
+        env:
+          SKIP: lint,format,types
+
+  types:
+    name: types
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run mypy .
+
+  test:
+    name: test
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - run: uv run pytest
+
+  conformance:
+    name: conformance (${{ matrix.version }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        version: ["2025-11-25", "2026-07-28"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+      - run: npm ci --ignore-scripts --prefix conformance
+      - run: uv run python conformance/run.py "$VERSION"
+        env:
+          VERSION: ${{ matrix.version }}
+
+  image:
+    name: image
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: true
+      # Planted, so the checks below can find them if they reach the image.
+      - run: |
+          echo "SENTRY_DSN=planted-in-ci" > .env
+          cp .env open_mcp/.env
+      - run: docker build -t open-mcp:ci .
+      - name: It runs as a user that is not root
+        run: test "$(docker run --rm open-mcp:ci id -u)" = 10001
+      - name: It holds the license, and no settings, tests, or build tools
+        run: >-
+          docker run --rm open-mcp:ci sh -c
+          'test -f LICENSE && test "$(ls -A)" = "$(printf ".venv\nLICENSE\nopen_mcp")"
+          && test ! -e open_mcp/.env && ! command -v uv && ! command -v git'
+      - name: The image's own Python has no packages, no pip, and no ensurepip
+        run: |
+          docker run --rm open-mcp:ci /usr/local/bin/python3.13 -c '
+          import importlib.metadata, importlib.util, shutil, sys
+          found = [each.name for each in importlib.metadata.distributions()]
+          found += [name for name in ("pip", "ensurepip") if importlib.util.find_spec(name)]
+          found += [name for name in ("pip", "pip3", "pip3.13") if shutil.which(name)]
+          sys.exit(f"Not allowed: {found}" if found else 0)
+          '
+      - name: The server's environment has only locked packages, none for development
+        run: |
+          docker run --rm open-mcp:ci python -c '
+          import importlib.metadata, re
+          for found in importlib.metadata.distributions():
+              print(re.sub(r"[-_.]+", "-", found.name).lower())
+          ' | sort -u > "$RUNNER_TEMP/installed"
+          uv export --locked --no-dev --no-hashes --no-header --no-annotate \
+            | sed -E 's/[^A-Za-z0-9_.-].*//; s/==.*//' | sort -u > "$RUNNER_TEMP/allowed"
+          grep -qx mcp "$RUNNER_TEMP/installed"
+          extra="$(comm -23 "$RUNNER_TEMP/installed" "$RUNNER_TEMP/allowed")"
+          echo "Not allowed: ${extra:-none}"
+          test -z "$extra"
+      - name: It answers with a read-only file system and no privileges
+        run: |
+          docker run --detach --name open-mcp --publish 127.0.0.1:8080:8080 \
+            --read-only --cap-drop ALL --security-opt no-new-privileges open-mcp:ci
+          curl --fail --silent --show-error --retry 20 --retry-delay 1 \
+            --retry-all-errors http://127.0.0.1:8080/health
+          docker logs open-mcp
+          docker rm --force open-mcp

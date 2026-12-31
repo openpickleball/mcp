@@ -1,0 +1,5 @@
+{
+  "status": 429,
+  "headers": {"content-type": "application/json", "retry-after": "42"},
+  "body": {"code": "rate_limited", "message": "planted-api-message", "errors": []}
+}

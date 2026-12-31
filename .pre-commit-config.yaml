@@ -1,0 +1,48 @@
+# `uv run pre-commit install` turns these on for each commit and its message.
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: trailing-whitespace
+        # Copies of other projects' files stay as their authors wrote them.
+        exclude: ^(LICENSE|conformance/(LICENSE|everything_server\.py))$
+      - id: end-of-file-fixer
+        exclude: ^(LICENSE|conformance/(LICENSE|everything_server\.py))$
+      # Without these arguments the two hooks pass everything in CI, where no file
+      # is newly added and no merge is under way.
+      - id: check-added-large-files
+        args: [--enforce-all]
+      - id: detect-private-key
+      - id: check-merge-conflict
+        args: [--assume-in-merge]
+      - id: check-yaml
+      - id: check-toml
+      - id: check-json
+
+  # The organization's commit message rules, as the pull request check runs them.
+  - repo: https://github.com/openpickleball/.github
+    rev: fd1961975359c6d320ad9565435f6b76e6bc49ca # v1.1.0
+    hooks:
+      - id: commit-message
+
+  # The same commands as CI's lint and types jobs, with the locked versions.
+  - repo: local
+    hooks:
+      - id: types
+        name: mypy, on the whole project
+        language: system
+        entry: uv run --locked mypy .
+        files: \.py$
+        pass_filenames: false
+      - id: lint
+        name: ruff check, on the changed files
+        language: system
+        entry: uv run --locked ruff check --force-exclude
+        files: \.py$
+      - id: format
+        name: ruff format, on the changed files
+        language: system
+        entry: uv run --locked ruff format --force-exclude
+        files: \.py$

@@ -1,0 +1,45 @@
+# Weekly updates. Minor and patch updates come together, major ones alone.
+version: 2
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      python:
+        update-types: [minor, patch]
+
+  # A new conformance suite can need changes to the expected failures.
+  - package-ecosystem: npm
+    directory: /conformance
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        update-types: [minor, patch]
+
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      # Both Python stages must use the same digest.
+      images:
+        patterns: ["*"]
+    ignore:
+      # The minor version changes by hand, with .python-version.
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  - package-ecosystem: pre-commit
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      hooks:
+        update-types: [minor, patch]

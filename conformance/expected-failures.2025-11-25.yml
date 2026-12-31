@@ -1,0 +1,20 @@
+# Checks of 2025-11-25 that are expected to fail, one by one, each with its
+# reason in the comment above it (a test checks that). The suite also fails when
+# one of them passes, so an entry that is out of date is found.
+#
+# In 2025-11-25 a server can ask the client something only within a session, and
+# this server keeps none (openpickleball/backend, ADR 0159). OPEN's tools only
+# read, so they never ask the client anything. 2026-07-28 needs no session for
+# this, and the same scenarios pass there.
+server:
+  # The server asks the client for a model's answer, which needs a session.
+  - tools-call-sampling:tools-call-sampling
+  # The server asks the person a question, which needs a session.
+  - tools-call-elicitation:tools-call-elicitation
+  # The same question, with default values.
+  - elicitation-sep1034-defaults:elicitation-sep1034-general
+  # The same question, with lists of choices.
+  - elicitation-sep1330-enums:elicitation-sep1330-general
+  # A warning, not a failure: the server sent no session id, so the suite does
+  # not open several streams in one session.
+  - server-sse-multiple-streams:server-sse-multiple-streams-session
