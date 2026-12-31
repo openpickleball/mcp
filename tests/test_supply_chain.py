@@ -76,6 +76,14 @@ def test_a_workflow_always_runs_and_always_ends(path: Path) -> None:
                 assert step["with"]["persist-credentials"] is False
 
 
+@each_workflow
+def test_a_run_cannot_cancel_that_of_another_pull_request(path: Path) -> None:
+    # Two forks can use the same branch name.
+    for group in re.findall(r"^\s*group:.*", path.read_text(), re.MULTILINE):
+        assert "head_ref" not in group
+        assert "github.ref" in group
+
+
 @pytest.mark.parametrize(
     "path", [*WORKFLOWS, ROOT / "Dockerfile"], ids=lambda path: path.name
 )

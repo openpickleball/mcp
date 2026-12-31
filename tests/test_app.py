@@ -350,6 +350,32 @@ async def test_a_client_that_does_not_read(lines: list[str], version: str) -> No
     assert errors(lines) == []
 
 
+@pytest.mark.parametrize("wait", [0.9, 2.2], ids=["just after", "long after"])
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_an_answer_that_waits_behind_another(
+    lines: list[str], version: str, wait: float
+) -> None:
+    second = tool_call(version, "quick")
+    second["headers"]["connection"] = "close"
+    async with serving(app(request_timeout=0.5)) as url:
+        reader, writer = await open_socket(url)
+        # The first answer fills the buffers, so the second cannot even start.
+        writer.write(raw(tool_call(MODERN, "large")) + raw(second))
+        await asyncio.sleep(wait)
+        received = b""
+        async with asyncio.timeout(20):
+            while part := await reader.read(1 << 20):
+                received = (received + part)[-2000:]
+        writer.close()
+    answer = received[received.rindex(b"HTTP/1.1 ") :].decode()
+    assert answer.startswith("HTTP/1.1 504 ")
+    assert "The request took too long." in answer
+    [timeout] = [e for e in events(lines) if e["event"] == "request_timeout"]
+    assert timeout["result"] == "504"
+    assert f"x-request-id: {timeout['request_id']}" in answer.lower()
+    assert {json.loads(line)["level"] for line in lines} == {"INFO"}
+
+
 async def test_an_answer_that_stops_for_another_reason_is_an_error(
     lines: list[str],
 ) -> None:
