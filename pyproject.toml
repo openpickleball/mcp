@@ -53,13 +53,14 @@ python_version = "3.13"
 strict = true
 warn_unreachable = true
 exclude_gitignore = true
+# conformance/ and scripts/ are folders of modules without an __init__.py.
+explicit_package_bases = true
 exclude = ["^conformance/everything_server\\.py$"]
 
 [[tool.mypy.overrides]]
 # conformance/serve.py imports it. mypy checks none of its lines.
-module = ["everything_server"]
+module = ["conformance.everything_server"]
 follow_imports = "skip"
-ignore_missing_imports = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

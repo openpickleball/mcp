@@ -1,0 +1,9 @@
+{
+  "name": "open-mcp-conformance",
+  "description": "Pins the MCP conformance suite. Run it with run.py.",
+  "private": true,
+  "license": "Apache-2.0",
+  "dependencies": {
+    "@modelcontextprotocol/conformance": "0.2.0"
+  }
+}

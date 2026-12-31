@@ -1,0 +1,6 @@
+# Checks of 2026-07-28 that are expected to fail: none. An entry needs its
+# reason in a comment above it (a test checks that).
+#
+# The tasks-* scenarios fail and are not here. Tasks are an optional extension,
+# which the suite runs and does not score.
+server: []
