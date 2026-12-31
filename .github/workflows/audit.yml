@@ -9,9 +9,10 @@ on:
   push: { branches: [main] }
   pull_request:
 
-# A new push to a pull request ends its older run. Other runs share no group.
+# A new push to a pull request ends its older run. Its ref has its number, which
+# no other pull request shares. Every other run has a group of its own.
 concurrency:
-  group: audit-${{ github.head_ref || github.run_id }}
+  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
