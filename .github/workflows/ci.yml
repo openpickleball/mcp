@@ -31,7 +31,7 @@ jobs:
       # The other hooks. ruff and mypy have steps of their own.
       - run: uv run pre-commit run --all-files
         env:
-          SKIP: ruff-check,ruff-format,mypy
+          SKIP: lint,format,types
 
   types:
     name: types

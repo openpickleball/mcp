@@ -19,7 +19,7 @@ CI runs these on every pull request:
 uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
-SKIP=ruff-check,ruff-format,mypy uv run pre-commit run --all-files
+SKIP=lint,format,types uv run pre-commit run --all-files
 uv run mypy .
 uv run pytest
 npm ci --ignore-scripts --prefix conformance

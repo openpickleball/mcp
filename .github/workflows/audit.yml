@@ -1,33 +1,30 @@
+# Asks pip-audit about every package in uv.lock. A new advisory can name a
+# package that was locked long ago, so this also runs every Tuesday.
 name: Audit
-
-# Checks the locked packages. The weekly run finds a vulnerability that became
-# known after its package was locked.
-on:
-  pull_request:
-  push:
-    branches: [main]
-  schedule:
-    - cron: "43 6 * * 2"
-  workflow_dispatch:
-
 permissions:
   contents: read
+on:
+  workflow_dispatch:
+  schedule: [{ cron: "43 6 * * 2" }]
+  push: { branches: [main] }
+  pull_request:
 
+# A new push to a pull request ends its older run. Other runs share no group.
 concurrency:
-  group: audit-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: audit-${{ github.head_ref || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   audit:
-    name: audit
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          enable-cache: true
-      - run: uv sync --locked
-      - run: uv run python scripts/audit_dependencies.py
+      - name: Get the code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { persist-credentials: false }
+      - name: Install uv
+        uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - name: Install what the lock names, and ask about each package
+        run: |
+          uv sync --locked
+          uv run python scripts/audit_dependencies.py

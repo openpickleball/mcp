@@ -1,5 +1,4 @@
-# Install the hooks with: uv run pre-commit install
-# ruff and mypy run through uv, so their versions come from uv.lock.
+# `uv run pre-commit install` turns these on for each commit and its message.
 default_install_hook_types: [pre-commit, commit-msg]
 default_stages: [pre-commit]
 repos:
@@ -11,9 +10,13 @@ repos:
         exclude: ^(LICENSE|conformance/(LICENSE|everything_server\.py))$
       - id: end-of-file-fixer
         exclude: ^(LICENSE|conformance/(LICENSE|everything_server\.py))$
+      # Without these arguments the two hooks pass everything in CI, where no file
+      # is newly added and no merge is under way.
       - id: check-added-large-files
+        args: [--enforce-all]
       - id: detect-private-key
       - id: check-merge-conflict
+        args: [--assume-in-merge]
       - id: check-yaml
       - id: check-toml
       - id: check-json
@@ -24,21 +27,22 @@ repos:
     hooks:
       - id: commit-message
 
+  # The same commands as CI's lint and types jobs, with the locked versions.
   - repo: local
     hooks:
-      - id: ruff-check
-        name: ruff check
-        entry: uv run --locked ruff check --force-exclude
+      - id: types
+        name: mypy, on the whole project
         language: system
-        types_or: [python, pyi]
-      - id: ruff-format
-        name: ruff format
-        entry: uv run --locked ruff format --force-exclude
-        language: system
-        types_or: [python, pyi]
-      - id: mypy
-        name: mypy
         entry: uv run --locked mypy .
-        language: system
-        types_or: [python, pyi]
+        files: \.py$
         pass_filenames: false
+      - id: lint
+        name: ruff check, on the changed files
+        language: system
+        entry: uv run --locked ruff check --force-exclude
+        files: \.py$
+      - id: format
+        name: ruff format, on the changed files
+        language: system
+        entry: uv run --locked ruff format --force-exclude
+        files: \.py$

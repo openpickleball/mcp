@@ -73,7 +73,7 @@ Python 3.13, uv with `package = false`, the package at the root as `open_mcp/`, 
 - `Dockerfile`, `.dockerignore`: two stages, both pinned by digest as in the backend, `uv sync --locked --no-dev`, user 10001, code owned by root, no `syntax` line (it loads an image without a digest), and no pip or ensurepip in the last stage.
 - `scripts/audit_dependencies.py`, `.github/pip-audit-exceptions.toml`: the check the backend has, written smaller for this repository and not copied (the backend is AGPL): every locked package comes from PyPI, and pip-audit knows no vulnerability in any of them that is not an accepted exception with a reason and an expiry date.
 - `.github/workflows/`: `ci.yml` (jobs `lint`, `types`, `test`, `conformance` for each version, `image`), `audit.yml` (also weekly), `secrets.yml` and `pull-request.yml` (the organization's shared workflows), and `dco.yml`. `.github/dependabot.yml` for uv, npm, actions, Docker, and pre-commit. `.github/CODEOWNERS`.
-- `.pre-commit-config.yaml`, `.editorconfig`, `.gitignore`, `.env.example`, `README.md`, `CONTRIBUTING.md`.
+- `.pre-commit-config.yaml` (the large file and merge conflict hooks take the arguments that make them check every file), `.editorconfig`, `.gitignore`, `.env.example`, `README.md` (which also names what the limits do not cover, so a proxy must come first), `CONTRIBUTING.md`.
 
 No file is copied from the backend: it is AGPL and this repository is Apache-2.0 (ADR 0159, section 10). Small configuration of the same shape is written new.
 
