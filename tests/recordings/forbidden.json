@@ -1,0 +1,5 @@
+{
+  "status": 403,
+  "headers": {"content-type": "application/json"},
+  "body": {"code": "permission_denied", "message": "planted-api-message", "errors": []}
+}

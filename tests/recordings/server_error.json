@@ -1,0 +1,5 @@
+{
+  "status": 500,
+  "headers": {"content-type": "application/json"},
+  "body": {"code": "internal_error", "message": "planted-api-message", "errors": []}
+}
