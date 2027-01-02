@@ -38,6 +38,7 @@ def clean(text: str) -> str:
         if character.isspace()
         or character in _ZWNJ + _ZWJ
         or unicodedata.category(character)[0] != "C"
+        or _is_ideograph(character)
     )
     return " ".join(_JOINERS.sub(_needed_joiner, seen).split())
 
@@ -59,6 +60,15 @@ def _needed_joiner(found: re.Match[str]) -> str:
         letter = next((c for c in reversed(before) if not _is_mark(c)), "")
         needed = joiner == _ZWNJ and _joins(letter) and _joins(after[:1])
     return joiner if needed else ""
+
+
+def _is_ideograph(character: str) -> bool:
+    """Is it in the two planes that Unicode keeps for ideographs?
+
+    It adds some nearly every year, which Python does not know at first. The last
+    two of each plane are never characters.
+    """
+    return ord(character) >> 16 in (2, 3) and ord(character) & 0xFFFF < 0xFFFE
 
 
 def _is_virama(character: str) -> bool:
