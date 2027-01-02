@@ -16,6 +16,7 @@ from urllib.parse import parse_qs
 import httpx2
 import pytest
 
+from open_mcp.tools import READS
 from tests.open_stub import grant
 from tests.serving import MODERN, body, headers
 from tests.test_leaks import free_port, wait_until_ready
@@ -76,7 +77,7 @@ each_signal = pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGINT])
 
 
 @each_signal
-def test_it_serves_no_tools_yet_and_stops_cleanly(
+def test_it_serves_its_tools_and_stops_cleanly(
     stop: signal.Signals, real_open: RealOpen
 ) -> None:
     port = free_port()
@@ -102,7 +103,8 @@ def test_it_serves_no_tools_yet_and_stops_cleanly(
         stdout, stderr = server.communicate(timeout=20)
     assert health.json() == {"status": "ok"}
     assert "server" not in health.headers
-    assert tools.json()["result"]["tools"] == []
+    found = [tool["name"] for tool in tools.json()["result"]["tools"]]
+    assert found == sorted(read.tool for read in READS)
     assert refused.status_code == 401
     assert real_open.paths == ["/oauth/exchange/"]
     assert server.returncode == 0

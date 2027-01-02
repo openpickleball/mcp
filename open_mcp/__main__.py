@@ -10,11 +10,13 @@ import sentry_sdk
 import uvicorn
 from starlette.types import ASGIApp
 
+from open_mcp.api import ApiClient
 from open_mcp.app import build_app
 from open_mcp.logs import configure_logging, log_event
 from open_mcp.monitoring import init_sentry
 from open_mcp.server import build_server
 from open_mcp.settings import Settings, SettingsError
+from open_mcp.tools import build_tools
 
 # How long open requests may take to end when the server stops. `docker stop`
 # kills after 10 seconds, and the last error reports need some of them.
@@ -66,8 +68,8 @@ def main() -> None:
         sys.exit(str(error))
     configure_logging()
     init_sentry(settings)
-    # The tools are openpickleball/backend#252.
-    serve(build_app(build_server([]), settings), settings)
+    tools = build_tools(ApiClient(settings))
+    serve(build_app(build_server(tools), settings), settings)
 
 
 if __name__ == "__main__":

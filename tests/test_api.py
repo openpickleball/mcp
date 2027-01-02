@@ -335,8 +335,11 @@ async def test_a_query_that_cannot_be_an_address(query: dict[str, str]) -> None:
 async def test_429_gives_the_wait() -> None:
     error = await fail(recorded("rate_limited"))
     assert error.code == "rate_limited"
-    assert "Wait 42 seconds" in str(error)
-    assert "Do not call an OPEN tool before then" in str(error)
+    # Search has limits of its own, so the other tools may still work.
+    assert str(error) == (
+        "OPEN is getting too many requests. "
+        "Wait 42 seconds before you call this tool again."
+    )
 
 
 async def test_429_without_a_wait() -> None:

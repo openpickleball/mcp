@@ -28,6 +28,7 @@ from open_mcp.logs import configure_logging
 from open_mcp.monitoring import init_sentry
 from open_mcp.server import build_server
 from open_mcp.settings import Settings
+from open_mcp.tools import build_tools
 from tests.api_stub import RecordingTransport, recorded
 from tests.envelopes import DSN, FileTransport
 from tests.open_stub import Answer, OpenStub, grant, refuse
@@ -97,6 +98,17 @@ async def reads_badly() -> str:
     return "unreachable"
 
 
+class NamesPlayers(httpx2.AsyncBaseTransport):
+    """Names a player. What a search finds has no code, which fits no tool."""
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        if request.url.path.endswith("/search"):
+            found = {"items": [{"display_name": "planted-misfit"}], "has_more": None}
+            return httpx2.Response(200, json=found)
+        player = {"code": "P-7K3M-QX9H", "display_name": "planted-display-name"}
+        return httpx2.Response(200, json=player | {"city": None, "region": None})
+
+
 API_TOKEN = "planted-api-token-abcdef"
 EXCHANGE_SECRET = "planted-secret"
 
@@ -146,6 +158,8 @@ DEFAULTS = sys.argv[1] == "defaults"
 def main() -> None:
     port, transport = int(sys.argv[2]), FileTransport(Path(sys.argv[3]))
     tools = [Tool.from_function(function) for function in TOOLS]
+    # And the real ones, which answer with names.
+    tools += build_tools(ApiClient(Settings(), NamesPlayers()))
     if DEFAULTS:
         logging.basicConfig(level=logging.INFO)
         sentry_sdk.init(
@@ -155,7 +169,9 @@ def main() -> None:
             integrations=[LoggingIntegration(event_level=logging.ERROR)],
         )
         app = MCPServer("leaks", tools=tools).streamable_http_app(stateless_http=True)
-        uvicorn.run(app, port=port)
+        # The real tools look for the token of the call, which only ours sets.
+        with acting_with(API_TOKEN):
+            uvicorn.run(app, port=port)
     else:
         settings = Settings(port=port, sentry_dsn=DSN, exchange_secret=EXCHANGE_SECRET)
         configure_logging()

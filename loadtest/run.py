@@ -23,21 +23,38 @@ from typing import Any
 import httpx2
 
 from conformance.run import free_port
+from open_mcp.tools import READS, Read
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE, NAME = "open-mcp:load", "open-mcp-load"
 MEMORY = "512m"
-ANSWER_KILOBYTES = 500
 # More than the 10,000 sources and the 10,000 tokens that the server remembers.
 MANY = 12_000
 
 Call = Callable[[int], dict[str, Any]]
 
+GIVEN = {"code": "P-7K3M-QX9H", "q": "mad", "region": "Example State"}
 
-def request(token: str, method: str, number: int, version: str) -> dict[str, Any]:
-    params: dict[str, Any] = {"name": "reads", "arguments": {}}
-    if method != "tools/call":
-        params = {}
+
+def largest_page(read: Read) -> dict[str, Any]:
+    fields = read.inputs.model_json_schema()["properties"]
+    found: dict[str, Any] = {k: v for k, v in GIVEN.items() if k in fields}
+    if "limit" in fields:
+        found["limit"] = fields["limit"]["maximum"]
+    return found
+
+
+TOOLS = [(read.tool, largest_page(read)) for read in READS]
+LARGEST = [read.tool for read in READS].index("list_player_matches")
+
+
+def request(
+    token: str, method: str, number: int, version: str, tool: int = 0
+) -> dict[str, Any]:
+    params: dict[str, Any] = {}
+    if method == "tools/call":
+        name, arguments = TOOLS[tool]
+        params = {"name": name, "arguments": arguments}
     headers = {
         "accept": "application/json, text/event-stream",
         "authorization": f"Bearer {token}",
@@ -48,7 +65,7 @@ def request(token: str, method: str, number: int, version: str) -> dict[str, Any
     if version == "2026-07-28":
         headers["mcp-method"] = method
         if params:
-            headers["mcp-name"] = "reads"
+            headers["mcp-name"] = params["name"]
         params["_meta"] = {
             "io.modelcontextprotocol/protocolVersion": version,
             "io.modelcontextprotocol/clientCapabilities": {},
@@ -73,7 +90,14 @@ def junk(number: int) -> dict[str, Any]:
 
 def players_call(number: int) -> dict[str, Any]:
     token = f"load-player-{number % 500:08}"
-    return request(token, "tools/call", number, version_of(number))
+    tool = number % len(TOOLS)
+    return request(token, "tools/call", number, version_of(number), tool)
+
+
+def matches_call(number: int) -> dict[str, Any]:
+    """The largest page that there is."""
+    token = f"load-player-{number % 500:08}"
+    return request(token, "tools/call", number, version_of(number), LARGEST)
 
 
 def mixed(number: int) -> dict[str, Any]:
@@ -81,9 +105,9 @@ def mixed(number: int) -> dict[str, Any]:
 
 
 async def phase(
-    url: str, name: str, call: Call, at_once: int, total: int, expected: set[int]
+    url: str, name: str, call: Call, at_once: int, total: int, expected: set[int | str]
 ) -> bool:
-    numbers, statuses, times = count(), Counter[int](), list[float]()
+    numbers, statuses, times = count(), Counter[int | str](), list[float]()
     waits = 0
     limits = httpx2.Limits(max_connections=at_once, max_keepalive_connections=at_once)
 
@@ -99,7 +123,8 @@ async def phase(
                 waits += 1
                 await asyncio.sleep(0.1)
             times.append(time.perf_counter() - start)
-            statuses[answer.status_code] += 1
+            failed = '"isError":true' in answer.text
+            statuses["tool error" if failed else answer.status_code] += 1
 
     start = time.perf_counter()
     async with httpx2.AsyncClient(
@@ -110,7 +135,7 @@ async def phase(
     slow = sorted(times)[int(len(times) * 0.95)]
     print(
         f"{name}: {total} requests, {at_once} at once, {total / seconds:.0f} a second, "
-        f"95% under {slow * 1000:.0f} ms, answers {dict(sorted(statuses.items()))}, "
+        f"95% under {slow * 1000:.0f} ms, answers {dict(statuses)}, "
         f"{waits} times no free place, "
         f"memory {used('memory.peak')} MiB at most, {used('anon')} MiB now",
         flush=True,
@@ -143,7 +168,8 @@ async def every_phase(url: str) -> bool:
         await phase(url, "Warm up", players_list, 8, 200, {200}),
         await phase(url, "New players", players_list, 32, MANY, {200}),
         await phase(url, "Junk tokens", junk, 32, MANY, {401}),
-        await phase(url, "Large answers", players_call, 32, 3000, {200}),
+        await phase(url, "Every tool", players_call, 32, 3500, {200}),
+        await phase(url, "Largest page", matches_call, 32, 3000, {200}),
         await phase(url, "Too many", mixed, 100, 3000, {200, 401}),
     ]
     return all(results)
@@ -174,19 +200,15 @@ def start_server(port: int, open_port: int) -> None:
         *("--memory", MEMORY, "--memory-swap", MEMORY, "--cpus", "1"),
         *("--read-only", "--cap-drop", "ALL"),
         *("--security-opt", "no-new-privileges"),
-        *("--volume", f"{ROOT / 'loadtest'}:/app/loadtest:ro"),
         *(part for each in settings.items() for part in ("--env", "=".join(each))),
-        *(IMAGE, "python", "-m", "loadtest.server"),
+        IMAGE,
     )
 
 
 def main() -> None:
     port, open_port = free_port(), free_port()
     stub = subprocess.Popen(  # noqa: S603 - a fixed command
-        [
-            *(sys.executable, "-m", "loadtest.stub"),
-            *(str(open_port), str(ANSWER_KILOBYTES)),
-        ],
+        [sys.executable, "-m", "loadtest.stub", str(open_port)],
         cwd=ROOT,
     )
     url = f"http://127.0.0.1:{port}"

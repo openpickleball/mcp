@@ -1,0 +1,60 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "items": [
+      {
+        "rating_format": "singles",
+        "kind": "live_update",
+        "rating": 3.112,
+        "reliability": 25.9,
+        "reliability_level": "new",
+        "provisional": true,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": true,
+        "recorded_at": "2027-01-02T18:54:39.808Z",
+        "match": "M-DF1R-H73B-S02Q",
+        "delta": -0.27,
+        "planted_new_field": "planted-new-value"
+      },
+      {
+        "rating_format": "doubles",
+        "kind": "replay",
+        "rating": 4.25,
+        "reliability": 44.1,
+        "reliability_level": "building",
+        "provisional": false,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": true,
+        "recorded_at": "2027-01-02T18:54:39.808Z",
+        "match": null,
+        "delta": null,
+        "planted_new_field": "planted-new-value"
+      },
+      {
+        "rating_format": "mixed_doubles",
+        "kind": "removed",
+        "rating": 4.01,
+        "reliability": 30.5,
+        "reliability_level": "building",
+        "provisional": false,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": false,
+        "recorded_at": "2027-01-02T18:54:39.808Z",
+        "match": null,
+        "delta": null,
+        "planted_new_field": "planted-new-value"
+      }
+    ],
+    "count": 37,
+    "planted_new_field": "planted-new-value"
+  }
+}

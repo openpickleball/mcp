@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "code": "P-7K3M-QX9H",
+    "display_name": "Made Up P.",
+    "city": "Sampleville",
+    "region": "Example State",
+    "home_club": {
+      "code": "C-5E7G-9J3K",
+      "name": "Made Up Club"
+    },
+    "age": 52,
+    "age_group": "50+",
+    "gender_division": "womens",
+    "picture": {
+      "small": "https://api.example.org/player/small.webp",
+      "large": "https://api.example.org/player/large.webp"
+    },
+    "planted_new_field": "planted-new-value"
+  }
+}
