@@ -50,17 +50,23 @@ Check: `python manage.py mcp_server_secret status` shows one current secret.
 
 1. In the new team, make a custom token with `app:create` and `app:read`, and the shortest end date there is. It is only for this step.
 2. Copy the app's description to a file that only you can read: `install -m 600 .do/app.yaml ~/open-mcp-app.yaml`. In the copy, set the digest from step 1, and add a `value` to `OPEN_EXCHANGE_SECRET` and to `SENTRY_DSN`. Leave `SENTRY_DSN` out if there is no Sentry project yet.
-3. Give the token to this terminal. Paste it when the first command waits. It shows nothing, and the token does not reach the shell's history:
+3. Give the token to this terminal. Run this line alone. It waits and shows nothing: paste the token, and press Enter. So the token does not reach the shell's history:
 
 ```bash
-read -rs DIGITALOCEAN_ACCESS_TOKEN; export DIGITALOCEAN_ACCESS_TOKEN
-doctl apps list --format ID,Spec.Name
+read -rs DIGITALOCEAN_ACCESS_TOKEN
+```
+
+Then list the team's apps. `--context default` matters: when another saved login of `doctl` is selected, `doctl` uses that one and ignores this token.
+
+```bash
+export DIGITALOCEAN_ACCESS_TOKEN
+doctl apps list --context default --format ID,Spec.Name
 ```
 
 4. **The list must be empty.** If it shows any app, the token is for the wrong team: stop. Else create the app, and then delete the file:
 
 ```bash
-doctl apps create --spec ~/open-mcp-app.yaml --wait --format ID,DefaultIngress
+doctl apps create --context default --spec ~/open-mcp-app.yaml --wait --format ID,DefaultIngress
 rm ~/open-mcp-app.yaml; unset DIGITALOCEAN_ACCESS_TOKEN
 ```
 
@@ -95,14 +101,14 @@ The limit on failed tokens counts by the header `do-connecting-ip`. Two things m
 seq 400 | xargs -P 15 -I{} sh -c 'curl --silent --output /dev/null --write-out "%{http_code}\n" --request POST --header "Authorization: Bearer $(printf %030d {})" --header "do-connecting-ip: 2001:db8:{}::1" https://mcp.openpb.org/mcp' | sort | uniq -c
 ```
 
-Check: most answers are 401, and **some are 429**. How many depends on how fast OPEN answers. On one machine it was 52 of 400 when OPEN took 0.02 seconds, and 202 of 400 when it took 0.1. If all 400 are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
+Check: most answers are 401, and **some are 429**. How many depends on how fast OPEN answers: in tests it was from about 40 to more than 300. If all 400 are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
 
 **Second half: two networks are counted apart.** The first half also passes when the header is missing and the whole world shares one limit. So use two computers on two networks, such as one at home and one on a phone's connection.
 
 1. On the first computer, run the command above again, with `seq 2000` in place of `seq 400`. It takes about a minute.
 2. Fifteen seconds later, while it still runs, run the command on the second computer, with `seq 50` and `-P 5`.
 
-Check: on the second computer **all 50 answers are 401**, and the first computer has some 429 at the end. If the second computer has any 429, both share one limit. Stop, and look at which header App Platform sets. On one machine, two networks that shared a limit got 9 to 37 answers of 429 out of 50, and two that did not got none.
+Check: on the second computer **all 50 answers are 401**, and the first computer has some 429 at the end. If the second computer has any 429, both share one limit. Stop, and look at which header App Platform sets. In tests, a second computer that shared the limit got from about 10 to nearly 50 answers of 429, and one that did not got none, also when OPEN was slow.
 
 Any other answer, such as a 503, says nothing about this. Look at the server's log, and do the half again.
 
@@ -110,11 +116,17 @@ Any other answer, such as a 503, says nothing about this. Look at the server's l
 
 In the new team, make a custom token with only `app:read` and `app:update`. If DigitalOcean adds read scopes that these two need, keep them. Give it an end date, and write that date in a calendar. It can never create or delete an app.
 
-Check: it sees this one app, and no other. Paste the token when the first command waits. It shows nothing, and the token does not reach the shell's history:
+Check: it sees this one app, and no other. Run this line alone. It waits and shows nothing: paste the token, and press Enter.
 
 ```bash
-read -rs DIGITALOCEAN_ACCESS_TOKEN; export DIGITALOCEAN_ACCESS_TOKEN
-doctl apps list --format ID,Spec.Name; unset DIGITALOCEAN_ACCESS_TOKEN
+read -rs DIGITALOCEAN_ACCESS_TOKEN
+```
+
+Then, with `--context default` as in step 4:
+
+```bash
+export DIGITALOCEAN_ACCESS_TOKEN
+doctl apps list --context default --format ID,Spec.Name; unset DIGITALOCEAN_ACCESS_TOKEN
 ```
 
 ### 8. Make the GitHub environment
