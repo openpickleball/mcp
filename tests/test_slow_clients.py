@@ -81,3 +81,45 @@ async def test_four_players_cannot_hold_every_slot(short: None) -> None:
                 await asyncio.sleep(0.05)
         for writer in writers:
             writer.close()
+
+
+async def test_refusals_that_nobody_reads_hold_no_slot(lines: list[str]) -> None:
+    call = tool_call(MODERN, "quick")
+    del call["headers"]["authorization"]
+    many = raw(call) * 30_000
+    async with (
+        serving(app(max_concurrent_requests=4)) as url,
+        client(url) as http,
+    ):
+        writers = []
+        for _ in range(8):
+            _, writer = await open_socket(url)
+            writer.write(many)
+            writers.append(writer)
+        # Wait until the answers fill the buffers, and no more are written.
+        before = -1
+        async with asyncio.timeout(20):
+            while before != len(lines):
+                before = len(lines)
+                await asyncio.sleep(0.5)
+        for _ in range(5):
+            assert await works(http)
+        for writer in writers:
+            writer.transport.abort()
+        await asyncio.sleep(0.2)
+    assert before < 8 * 30_000
+    assert errors(lines) == []
+
+
+async def test_an_answer_that_nobody_reads_is_no_crash(lines: list[str]) -> None:
+    call = tool_call(MODERN, "quick")
+    del call["headers"]["authorization"]
+    async with serving(app(request_timeout=0.5)) as url:
+        _, writer = await open_socket(url)
+        writer.write(raw(call) * 30_000)
+        async with asyncio.timeout(20):
+            while "request_timeout" not in [event["event"] for event in events(lines)]:
+                await asyncio.sleep(0.1)
+        writer.transport.abort()
+        await asyncio.sleep(0.2)
+    assert errors(lines) == []
