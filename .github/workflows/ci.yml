@@ -89,13 +89,16 @@ jobs:
     name: image
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      sha256: ${{ steps.save.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
-          enable-cache: true
+          # The image that is published must not depend on what another run left.
+          enable-cache: false
       # Planted, so the checks below can find them if they reach the image.
       - run: |
           echo "SENTRY_DSN=planted-in-ci" > .env
@@ -150,8 +153,12 @@ jobs:
           docker rm --force open-mcp
       # The publish job pushes this image, the one that passed, and builds none.
       - name: Save the image
+        id: save
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-        run: docker save --output "$RUNNER_TEMP/image.tar" open-mcp:ci
+        run: |
+          docker save --output "$RUNNER_TEMP/image.tar" open-mcp:ci
+          sha256="$(sha256sum "$RUNNER_TEMP/image.tar" | cut --delimiter ' ' --fields 1)"
+          echo "sha256=$sha256" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
@@ -183,7 +190,10 @@ jobs:
         env:
           TOKEN: ${{ github.token }}
           IMAGE: ghcr.io/openpickleball/mcp
+          SHA256: ${{ needs.image.outputs.sha256 }}
         run: |
+          # An artifact can be replaced during a run. A job's output cannot.
+          sha256sum --check --strict <<< "$SHA256  $RUNNER_TEMP/image.tar"
           docker load --input "$RUNNER_TEMP/image.tar"
           docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin <<< "$TOKEN"
           docker tag open-mcp:ci "$IMAGE:$GITHUB_SHA"
