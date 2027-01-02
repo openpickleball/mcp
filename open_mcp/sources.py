@@ -65,9 +65,13 @@ class FailedTokens:
     def __len__(self) -> int:
         return len(self._buckets)
 
-    def over(self, source: str) -> bool:
+    def over(self, source: str, at_once: int = 0) -> bool:
+        """`at_once` tokens are still at OPEN, and count as failed until it answers.
+
+        Else a source could send many more while OPEN is slow.
+        """
         # Rounded, or a full second of refilling could fall just short of 1.
-        return round(self._left(source), 6) < 1
+        return round(self._left(source) - at_once, 6) < 1
 
     def spend(self, source: str) -> None:
         self._buckets[source] = (max(self._left(source) - 1, 0), self._clock())
@@ -85,11 +89,13 @@ class UnprovedTokens:
     """Places for the exchanges of tokens that are not known. Nobody waits for one.
 
     All of them together get only some of the server's slots, so that junk from
-    many addresses leaves room for the players who are signed in.
+    many addresses leaves room for the players who are signed in. One source gets
+    at most half of the places, so that it leaves room for the other sources.
     """
 
     def __init__(self, most: int, failed: FailedTokens) -> None:
         self._free = most
+        self._most_of_one = max(1, most // 2)
         self._failed = failed
         self._at_once: Counter[str] = Counter()
 
@@ -99,8 +105,9 @@ class UnprovedTokens:
     @contextmanager
     def place(self, source: str) -> Iterator[bool]:
         """Hold a place inside the block, or give False when there is none."""
-        slow = self._at_once[source] >= SLOW_LANE and self._failed.over(source)
-        if self._free < 1 or slow:
+        mine = self._at_once[source]
+        slow = mine >= SLOW_LANE and self._failed.over(source, mine)
+        if self._free < 1 or mine >= self._most_of_one or slow:
             yield False
             return
         self._free -= 1

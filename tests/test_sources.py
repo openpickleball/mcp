@@ -146,15 +146,40 @@ def test_asking_keeps_nothing(clock: Clock) -> None:
 def test_a_source_over_its_limit_has_two_places(clock: Clock) -> None:
     failed = FailedTokens(1, clock)
     unproved = UnprovedTokens(10, failed)
-    with unproved.place("a") as one, unproved.place("a") as two:
-        with unproved.place("a") as three:
-            assert (one, two, three) == (True, True, True)
-        failed.spend("a")
-        with unproved.place("a") as late, unproved.place("b") as other:
-            assert (late, other) == (False, True)
+    failed.spend("a")
+    with (
+        unproved.place("a") as one,
+        unproved.place("a") as two,
+        unproved.place("a") as late,
+        unproved.place("b") as other,
+    ):
+        assert (one, two, late, other) == (True, True, False, True)
     with unproved.place("a") as again:
         assert again
     assert len(unproved) == 0
+
+
+def test_a_token_counts_as_failed_until_open_answers(clock: Clock) -> None:
+    unproved = UnprovedTokens(10, FailedTokens(3, clock))
+    with unproved.place("a"), unproved.place("a"), unproved.place("a") as third:
+        assert third
+        with unproved.place("a") as fourth:
+            assert not fourth
+    # None of them failed, so nothing was spent.
+    with unproved.place("a"), unproved.place("a"), unproved.place("a") as third:
+        assert third
+
+
+def test_one_source_gets_half_of_the_places(clock: Clock) -> None:
+    unproved = UnprovedTokens(6, FailedTokens(60, clock))
+    with (
+        unproved.place("a"),
+        unproved.place("a"),
+        unproved.place("a") as third,
+        unproved.place("a") as fourth,
+        unproved.place("b") as other,
+    ):
+        assert (third, fourth, other) == (True, False, True)
 
 
 def test_all_sources_together_have_an_end(clock: Clock) -> None:

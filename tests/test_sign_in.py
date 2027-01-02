@@ -421,7 +421,7 @@ async def test_a_source_over_its_limit_is_slowed_and_still_asked_about() -> None
 
 
 async def test_a_source_under_its_limit_has_more_places() -> None:
-    door = with_junk(failed_tokens_per_minute=4)
+    door = with_junk(failed_tokens_per_minute=6)
     await over_its_limit(door)
     async with busy(door, junk(1), junk(2), junk(3)):
         pass
@@ -453,11 +453,11 @@ async def test_a_forged_header_does_not_avoid_the_limit() -> None:
 
 
 async def test_a_known_token_is_never_slowed() -> None:
-    door = with_junk(failed_tokens_per_minute=3, max_concurrent_requests=4)
+    door = with_junk(failed_tokens_per_minute=3, max_concurrent_requests=2)
     assert (await door.send(GOOD)).status_code == 200
     await over_its_limit(door)
     # Every place for unproved tokens is taken too.
-    async with busy(door, junk(1), junk(2)):
+    async with busy(door, junk(1)):
         known = asyncio.create_task(door.send(GOOD))
         while door.open.tokens[-1] != GOOD:
             await asyncio.sleep(0)
@@ -467,8 +467,8 @@ async def test_a_known_token_is_never_slowed() -> None:
 
 async def test_unproved_tokens_get_half_of_the_slots() -> None:
     door = with_junk(max_concurrent_requests=5)
-    async with busy(door, junk(1), junk(2)):
-        limited = await door.send(junk(3), ip="203.0.113.2")
+    async with busy(door, junk(1)), busy(door, junk(2), ip="203.0.113.2"):
+        limited = await door.send(junk(3), ip="203.0.113.3")
         check_refusal(limited, 429)
         assert limited.headers["retry-after"] == "1"
     assert (await door.send(GOOD)).status_code == 200
@@ -492,7 +492,7 @@ async def test_an_outage_and_a_limit_cost_the_source_nothing() -> None:
     over = f"{GOOD}-over"
     door = Door(
         {down: lambda: httpx2.Response(500), over: lambda: httpx2.Response(429)},
-        failed_tokens_per_minute=1,
+        failed_tokens_per_minute=3,
     )
     # A 429 is about a player only once the secret has worked.
     assert (await door.send(GOOD)).status_code == 200
@@ -505,7 +505,7 @@ async def test_an_outage_and_a_limit_cost_the_source_nothing() -> None:
 
 
 async def test_a_token_that_ends_costs_its_source_nothing_once() -> None:
-    door = Door(failed_tokens_per_minute=1)
+    door = Door(failed_tokens_per_minute=3)
     await door.send(GOOD)
     door.open.answers[GOOD] = lambda: refuse(400, "invalid_subject_token")
     assert (await door.send(GOOD)).status_code == 401
