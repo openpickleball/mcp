@@ -185,8 +185,10 @@ def _read(response: httpx2.Response) -> Any:
             )
             raise ApiError(
                 "rate_limited",
-                f"OPEN is getting too many requests. Wait {wait} seconds. "
-                "Do not call an OPEN tool before then.",
+                # Some operations have limits of their own, so the others may
+                # still work.
+                f"OPEN is getting too many requests. Wait {wait} seconds "
+                "before you call this tool again.",
             )
         case _:
             raise ApiError("unavailable", _UNAVAILABLE)
