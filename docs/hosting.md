@@ -205,17 +205,17 @@ A wrong secret signs nobody out. Every token that the server sends to OPEN gets 
 
 ## Does it fit?
 
-The container has 512 MiB and one shared processor. Measured on 2027-01-02 with `loadtest/run.py`, which runs the real image with `--memory 512m --cpus 1`, and a made-up OPEN that answers with pages as large as they get:
+The container has 512 MiB and one shared processor. Measured on 2027-01-02 with `loadtest/run.py`, which runs the real image with `--memory 512m --cpus 1`, and a made-up OPEN that answers with pages as large as they get. Every name in them is as long as OPEN allows, in characters that take the most bytes:
 
 | Load | Requests | At once | A second | Memory at most |
 | --- | --- | --- | --- | --- |
-| Players who are new to the server | 12,000 | 32 | 1,009 | 69 MiB |
-| Tokens that fail, each from its own address | 12,000 | 32 | 2,016 | 72 MiB |
-| Calls of every tool, in turn | 3,500 | 32 | 542 | 80 MiB |
-| Calls with the largest page: 50 doubles matches of five games, 85 kB from OPEN | 3,000 | 32 | 285 | 82 MiB |
-| Every tool, the list of tools, and tokens that fail, mixed, and more at once than the 32 slots | 3,000 | 100 | 672 | 83 MiB |
+| Players who are new to the server | 12,000 | 32 | 592 | 71 MiB |
+| Tokens that fail, each from its own address | 12,000 | 32 | 1,206 | 72 MiB |
+| Calls of every tool, in turn | 3,500 | 32 | 225 | 81 MiB |
+| Calls with the largest page: 50 doubles matches of five games, 627 kB from OPEN | 3,000 | 32 | 88 | 97 MiB |
+| Every tool, the list of tools, and tokens that fail, mixed, and more at once than the 32 slots | 3,000 | 100 | 278 | 97 MiB |
 
-The memory is the highest since the start, cached files included. So the server fits, with about 430 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered, with no tool error. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The processor of this machine is faster than the container's, so the rates are only a guide.
+The memory is the highest since the start, cached files included. So the server fits, with about 415 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered, with no tool error. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The rates are only a guide: this machine has a faster processor than the container, and it was busy with other work. An hour before, they were up to twice as high.
 
 Measure again after a change that can need more, such as a tool with larger pages:
 

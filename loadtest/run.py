@@ -23,6 +23,7 @@ from typing import Any
 import httpx2
 
 from conformance.run import free_port
+from open_mcp.tools import READS, Read
 
 ROOT = Path(__file__).resolve().parent.parent
 IMAGE, NAME = "open-mcp:load", "open-mcp-load"
@@ -32,18 +33,19 @@ MANY = 12_000
 
 Call = Callable[[int], dict[str, Any]]
 
-CODE = {"code": "P-7K3M-QX9H"}
-# Every tool, with its largest page.
-TOOLS: list[tuple[str, dict[str, Any]]] = [
-    ("get_my_code", {}),
-    ("search_players", {"q": "mad", "region": "Example State", "limit": 20}),
-    ("get_player", CODE),
-    ("get_player_ratings", CODE),
-    ("list_player_rating_history", CODE | {"limit": 50}),
-    ("list_player_matches", CODE | {"limit": 50}),
-    ("list_my_clubs", {}),
-]
-LARGEST = 5
+GIVEN = {"code": "P-7K3M-QX9H", "q": "mad", "region": "Example State"}
+
+
+def largest_page(read: Read) -> dict[str, Any]:
+    fields = read.inputs.model_json_schema()["properties"]
+    found: dict[str, Any] = {k: v for k, v in GIVEN.items() if k in fields}
+    if "limit" in fields:
+        found["limit"] = fields["limit"]["maximum"]
+    return found
+
+
+TOOLS = [(read.tool, largest_page(read)) for read in READS]
+LARGEST = [read.tool for read in READS].index("list_player_matches")
 
 
 def request(
