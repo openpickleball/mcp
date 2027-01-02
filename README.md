@@ -54,9 +54,9 @@ The address of the server (`https://mcp.openpb.org/mcp`), the place to sign in (
 OPEN does not limit tokens that fail, because one shared limit would let a stranger lock every player out. So this server limits them, by the address that they came from.
 
 - After `FAILED_TOKENS_PER_MINUTE` failures, that address is slowed down and never shut out: the server asks OPEN about at most 2 of its new tokens at once. One more gets a 429, and the client tries again after a second. A token that OPEN has not answered yet counts as failed until it does. The limit refills a little each second. An IPv6 address counts by its /48.
-- New tokens from all addresses together get at most half of the `MAX_CONCURRENT_REQUESTS`, so the other half is left for players who are signed in. One address gets at most half of that, so it cannot take the places of the others.
+- New tokens from all addresses together get at most half of the `MAX_CONCURRENT_REQUESTS`, so the other half is left for players who are signed in. One address gets at most half of that, so it cannot take the places of the others. This needs at least 4 requests at once. With fewer there is one place for everybody.
 - A token that worked in the last hour is not new, and skips both. The server remembers only a keyed hash of the token, in memory, and still asks OPEN each time.
-- **What is left:** while somebody floods the server from the same address, a player whose token is new, such as after a refresh, may have to try a few times. A flood from many addresses can do the same to every new token. That is a 429, never a sign-out.
+- **What is left:** while somebody floods the server from the same address, a player whose token is new, such as after a refresh, may have to try a few times. A flood from many addresses can do the same to every new token. So can many players at one address who all have new tokens at the same moment, such as after a restart. That is a 429, never a sign-out.
 - A token of the wrong shape gets a 401, and OPEN is not asked.
 - One token can have `MAX_REQUESTS_PER_TOKEN` requests at once, so one player cannot use every slot.
 
@@ -103,7 +103,7 @@ The server writes one JSON object on each line of its standard output. Its own l
 | `granted`, `refused`, `held`, `throttled` | What OPEN said, as in the table above |
 | `failed` | OPEN was down or too slow |
 | `broken` | OPEN did not take this server's secret, or an answer made no sense. The line is then an `ERROR`, because somebody has to repair it |
-| `limited` | Not sent: too many new tokens at once, from one address over its limit or from all together |
+| `limited` | Not sent: too many new tokens at once, from one address or from all together |
 | `malformed` | Not sent: the token had the wrong shape |
 
 ## Contribute

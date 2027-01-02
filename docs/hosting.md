@@ -101,7 +101,7 @@ The limit on failed tokens counts by the header `do-connecting-ip`. Two things m
 seq 400 | xargs -P 15 -I{} sh -c 'curl --silent --output /dev/null --write-out "%{http_code}\n" --request POST --header "Authorization: Bearer $(printf %030d {})" --header "do-connecting-ip: 2001:db8:{}::1" https://mcp.openpb.org/mcp' | sort | uniq -c
 ```
 
-Check: most answers are 401, and **some are 429**. How many depends on how fast OPEN answers: in tests it was from about 40 to more than 300. If all 400 are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
+Check: every answer is a 401 or a 429, and **some are 429**. How many depends on how fast OPEN answers: in tests it was from about 40 to more than 300. If all 400 are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
 
 **Second half: two networks are counted apart.** The first half also passes when the header is missing and the whole world shares one limit. So use two computers on two networks, such as one at home and one on a phone's connection.
 
