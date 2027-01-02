@@ -9,8 +9,9 @@ from contextlib import asynccontextmanager
 import httpx2
 import pytest
 
-from open_mcp.api import ApiClient, ApiError, RefusedRequestError, retry_after_seconds
+from open_mcp.api import ApiClient, ApiError, retry_after_seconds
 from open_mcp.settings import Settings
+from open_mcp.transport import RefusedRequestError
 from tests.api_stub import RecordingTransport, recorded
 
 pytestmark = pytest.mark.anyio

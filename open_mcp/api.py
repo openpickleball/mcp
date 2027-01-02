@@ -1,7 +1,6 @@
-"""The only way this server talks to OPEN: `GET` requests to `/api/v1/`.
+"""The only way this server reads OPEN: `GET` requests to `/api/v1/`.
 
-Every request passes `GetOnlyTransport`, so code that uses the inner client
-directly is held to the same rule. A failure becomes an `ApiError` with fixed
+A failure becomes an `ApiError` with fixed
 text that says what to do next. It never repeats what the caller or the API
 sent, apart from the names of the fields the API did not accept.
 """
@@ -12,7 +11,6 @@ import math
 import re
 from collections.abc import Mapping
 from email.utils import parsedate_to_datetime
-from http.cookiejar import CookieJar, DefaultCookiePolicy
 from types import TracebackType
 from typing import Any, Literal, Self
 
@@ -20,8 +18,7 @@ import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
 from open_mcp.settings import Settings
-
-USER_AGENT = "OPEN-mcp"
+from open_mcp.transport import NarrowTransport, build_client
 
 ErrorCode = Literal[
     "forbidden", "not_found", "invalid_input", "rate_limited", "unavailable", "timeout"
@@ -29,7 +26,7 @@ ErrorCode = Literal[
 
 # No dot, percent sign, or empty segment can pass, so a path cannot leave
 # /api/v1/ and an encoded slash cannot name another operation.
-_API_PATH = re.compile(r"/api/v1(?:/[A-Za-z0-9_-]+)+/?")
+_API_TARGET = re.compile(r"/api/v1(?:/[A-Za-z0-9_-]+)+/?(?:\?.*)?")
 _PATH_VALUE = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _FIELD_NAME = re.compile(r"[A-Za-z0-9_.\[\]-]{1,64}")
 _PLACEHOLDER = re.compile(r"\{(\w+)\}")
@@ -49,10 +46,6 @@ _UNAVAILABLE = (
 _TIMEOUT = "OPEN took too long to answer. Try again later, or ask for less at once."
 
 
-class RefusedRequestError(Exception):
-    """This server's own code tried to send something it must never send."""
-
-
 class ApiError(ToolError):
     """A failed read, with a fixed code for the logs and fixed text for the caller."""
 
@@ -61,33 +54,11 @@ class ApiError(ToolError):
         self.code: ErrorCode = code
 
 
-class GetOnlyTransport(httpx2.AsyncBaseTransport):
+class GetOnlyTransport(NarrowTransport):
     """Sends a request only if it is a `GET` to `/api/v1/` on the configured origin."""
 
-    def __init__(self, transport: httpx2.AsyncBaseTransport, origin: str) -> None:
-        self._transport = transport
-        self._origin = httpx2.URL(origin)
-
-    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
-        if not self._is_allowed(request):
-            raise RefusedRequestError
-        return await self._transport.handle_async_request(request)
-
-    async def aclose(self) -> None:
-        await self._transport.aclose()
-
-    def _is_allowed(self, request: httpx2.Request) -> bool:
-        url, origin = request.url, self._origin
-        path = url.raw_path.partition(b"?")[0].decode("ascii")
-        return (
-            request.method == "GET"
-            and (url.scheme, url.host, url.port)
-            == (origin.scheme, origin.host, origin.port)
-            and _API_PATH.fullmatch(path) is not None
-            # The transport sends these instead of the address in the URL.
-            and request.headers.get_list("host") == [origin.netloc.decode("ascii")]
-            and "target" not in request.extensions
-        )
+    method = "GET"
+    target = _API_TARGET
 
 
 class ApiClient:
@@ -98,20 +69,7 @@ class ApiClient:
     ) -> None:
         self._origin = settings.api_origin
         self._total_timeout = settings.api_total_timeout
-        self._client = httpx2.AsyncClient(
-            transport=GetOnlyTransport(
-                transport or httpx2.AsyncHTTPTransport(trust_env=False),
-                settings.api_origin,
-            ),
-            headers={"User-Agent": USER_AGENT, "Accept": "application/json"},
-            # Allows no domain, so no cookie is stored or sent.
-            cookies=CookieJar(DefaultCookiePolicy(allowed_domains=[])),
-            timeout=httpx2.Timeout(
-                settings.api_read_timeout, connect=settings.api_connect_timeout
-            ),
-            follow_redirects=False,
-            trust_env=False,
-        )
+        self._client = build_client(GetOnlyTransport, settings, transport)
 
     async def __aenter__(self) -> Self:
         return self
