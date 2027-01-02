@@ -93,6 +93,9 @@ class Exchange:
         self, settings: Settings, transport: httpx2.AsyncBaseTransport | None = None
     ) -> None:
         self.counts = ExchangeCounts()
+        # What the last answer showed that could only come with a good secret, or
+        # only with a bad one. False until the first.
+        self._secret_works = False
         self._url = settings.api_origin + PATH
         self._client = build_client(
             ExchangeOnlyTransport,
@@ -149,7 +152,16 @@ class Exchange:
             # Also an answer that the client cannot read, and a request that its
             # transport refused. The count makes it an error in the logs.
             return Unavailable(broken=True)
-        return _outcome(answer, token)
+        outcome = _outcome(answer, token)
+        if isinstance(outcome, Granted | Held | Refused):
+            self._secret_works = True
+        elif answer.status_code == 401:
+            self._secret_works = False
+        elif isinstance(outcome, Throttled) and not self._secret_works:
+            # OPEN also limits whoever calls without the secret, for up to a day.
+            # That is no news about a player, and somebody has to repair it.
+            return Unavailable(broken=True)
+        return outcome
 
 
 def _outcome(answer: httpx2.Response, token: str) -> Outcome:

@@ -145,10 +145,12 @@ async def test_a_held_token_without_usable_text(text: object) -> None:
 
 
 async def test_a_limit_has_its_wait() -> None:
-    answer = refusal(429, "throttled")
-    answer.headers["retry-after"] = "42"
-    assert await outcome(answer) == Throttled(42)
-    assert await outcome(httpx2.Response(429)) == Throttled(60)
+    limited = refusal(429, "throttled")
+    limited.headers["retry-after"] = "42"
+    answers = [granted(), limited, httpx2.Response(429)]
+    async with Exchange(SETTINGS, RecordingTransport(*answers)) as opened:
+        found = [await opened.trade(TOKEN) for _ in answers]
+    assert found[1:] == [Throttled(42), Throttled(60)]
 
 
 @pytest.mark.parametrize(
