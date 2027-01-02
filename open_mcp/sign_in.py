@@ -26,7 +26,13 @@ from open_mcp.exchange import (
     Unavailable,
 )
 from open_mcp.settings import Settings
-from open_mcp.sources import Clock, FailedTokens, KnownTokens, source
+from open_mcp.sources import (
+    Clock,
+    FailedTokens,
+    KnownTokens,
+    UnprovedTokens,
+    source,
+)
 
 # Not settings. OPEN compares a token's resource with a constant of its own, so
 # another value here could only be wrong.
@@ -107,6 +113,9 @@ class SignIn:
         self._most_at_once = settings.max_requests_per_token
         self._at_once: Counter[bytes] = Counter()
         self._failed = FailedTokens(settings.failed_tokens_per_minute, clock)
+        self._unproved = UnprovedTokens(
+            max(1, settings.max_concurrent_requests // 2), self._failed
+        )
         self._known = KnownTokens(clock)
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
@@ -154,18 +163,26 @@ class SignIn:
         return match[1].decode("ascii")
 
     async def _trade(self, token: str, scope: Scope) -> Granted | Held | JSONResponse:
+        if token in self._known:
+            return await self._ask(token, None)
         sender = source(scope, self._ip_header)
-        known = token in self._known
-        if not known and (wait := self._failed.wait(sender)):
-            self._exchange.counts.limited += 1
-            return refusal(429, "Too many failed sign-ins. Try again later.", wait=wait)
+        with self._unproved.place(sender) as found:
+            if found:
+                return await self._ask(token, sender)
+        self._exchange.counts.limited += 1
+        return refusal(429, "Too many sign-ins at once. Try again soon.", wait=1)
+
+    async def _ask(
+        self, token: str, sender: str | None
+    ) -> Granted | Held | JSONResponse:
+        """Ask OPEN. `sender` pays for a failure, and a known token has none."""
         match await self._exchange.trade(token):
             case (Granted() | Held()) as outcome:
                 self._known.add(token)
                 return outcome
             case Refused():
                 # Every good token ends one day, so its first refusal is no guess.
-                if known:
+                if sender is None:
                     self._known.forget(token)
                 else:
                     self._failed.spend(sender)

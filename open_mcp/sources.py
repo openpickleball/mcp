@@ -1,17 +1,18 @@
 """Limits failed tokens by who sent them, without locking players out.
 
 Many players can share one address, such as that of their assistant's provider.
-So a token that worked a short time ago passes even when its address is over
-the limit. Nothing here answers a request: OPEN still checks each token.
+So an address over its limit is slowed and never shut out, and a token that
+worked a short time ago is not slowed. Nothing here answers a request: OPEN
+still checks each token.
 
 Everything is in memory, is small, and is never logged.
 """
 
 import hashlib
-import math
 import os
-from collections import OrderedDict
-from collections.abc import Callable
+from collections import Counter, OrderedDict
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from ipaddress import IPv6Address, IPv6Network, ip_address
 
 from starlette.types import Scope
@@ -22,6 +23,8 @@ UNKNOWN = "unknown"
 MOST_SOURCES = 10_000
 MOST_TOKENS = 10_000
 _KNOWN_SECONDS = 3600
+# How many unproved tokens a source over its limit may have at OPEN at once.
+SLOW_LANE = 2
 
 Clock = Callable[[], float]
 
@@ -62,17 +65,12 @@ class FailedTokens:
     def __len__(self) -> int:
         return len(self._buckets)
 
-    def wait(self, source: str) -> int:
-        """The seconds until this source may send a new token. 0 means now."""
-        left = self._left(source)
+    def over(self, source: str) -> bool:
         # Rounded, or a full second of refilling could fall just short of 1.
-        missing = round((1 - left) * 60 / self._size, 6)
-        return max(0, math.ceil(missing))
+        return round(self._left(source), 6) < 1
 
     def spend(self, source: str) -> None:
-        # Below 0, because requests at once all pass before the first one fails.
-        left = max(self._left(source) - 1, -self._size)
-        self._buckets[source] = (left, self._clock())
+        self._buckets[source] = (max(self._left(source) - 1, 0), self._clock())
         self._buckets.move_to_end(source)
         if len(self._buckets) > MOST_SOURCES:
             self._buckets.popitem(last=False)
@@ -81,6 +79,39 @@ class FailedTokens:
         left, since = self._buckets.get(source, (self._size, 0))
         refilled = (self._clock() - since) * self._size / 60
         return min(self._size, left + refilled)
+
+
+class UnprovedTokens:
+    """Places for the exchanges of tokens that are not known. Nobody waits for one.
+
+    All of them together get only some of the server's slots, so that junk from
+    many addresses leaves room for the players who are signed in.
+    """
+
+    def __init__(self, most: int, failed: FailedTokens) -> None:
+        self._free = most
+        self._failed = failed
+        self._at_once: Counter[str] = Counter()
+
+    def __len__(self) -> int:
+        return len(self._at_once)
+
+    @contextmanager
+    def place(self, source: str) -> Iterator[bool]:
+        """Hold a place inside the block, or give False when there is none."""
+        slow = self._at_once[source] >= SLOW_LANE and self._failed.over(source)
+        if self._free < 1 or slow:
+            yield False
+            return
+        self._free -= 1
+        self._at_once[source] += 1
+        try:
+            yield True
+        finally:
+            self._free += 1
+            self._at_once[source] -= 1
+            if not self._at_once[source]:
+                del self._at_once[source]
 
 
 class KnownTokens:

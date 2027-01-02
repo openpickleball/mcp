@@ -1,9 +1,9 @@
-"""Who sent a token, and how many failed ones each source may send."""
+"""Who sent a token, and how failed ones slow their source down."""
 
 import pytest
 
 from open_mcp import sources
-from open_mcp.sources import UNKNOWN, FailedTokens, KnownTokens, source
+from open_mcp.sources import UNKNOWN, FailedTokens, KnownTokens, UnprovedTokens, source
 
 HEADER = "do-connecting-ip"
 
@@ -86,13 +86,13 @@ def test_an_address_has_one_source_however_it_is_written() -> None:
 # Failed tokens
 
 
-def test_a_source_over_its_limit_waits(clock: Clock) -> None:
+def test_a_source_goes_over_its_limit(clock: Clock) -> None:
     failed = FailedTokens(3, clock)
     for _ in range(3):
-        assert failed.wait("a") == 0
+        assert not failed.over("a")
         failed.spend("a")
-    assert failed.wait("a") == 20
-    assert failed.wait("b") == 0
+    assert failed.over("a")
+    assert not failed.over("b")
 
 
 def test_the_limit_refills_evenly(clock: Clock) -> None:
@@ -100,30 +100,24 @@ def test_the_limit_refills_evenly(clock: Clock) -> None:
     for _ in range(3):
         failed.spend("a")
     clock.now += 19.5
-    assert failed.wait("a") == 1
+    assert failed.over("a")
     clock.now += 0.5
-    assert failed.wait("a") == 0
+    assert not failed.over("a")
     failed.spend("a")
-    assert failed.wait("a") == 20
+    assert failed.over("a")
     clock.now += 10_000
     for _ in range(3):
+        assert not failed.over("a")
         failed.spend("a")
-    assert failed.wait("a") == 20
+    assert failed.over("a")
 
 
-def test_failures_at_once_are_paid_back(clock: Clock) -> None:
-    # Requests that run at once all pass before the first of them fails.
-    failed = FailedTokens(60, clock)
-    for _ in range(60 + 32):
-        failed.spend("a")
-    assert failed.wait("a") == 33
-
-
-def test_the_debt_has_an_end(clock: Clock) -> None:
+def test_many_failures_are_no_debt(clock: Clock) -> None:
     failed = FailedTokens(60, clock)
     for _ in range(1000):
         failed.spend("a")
-    assert failed.wait("a") == 61
+    clock.now += 1
+    assert not failed.over("a")
 
 
 def test_only_so_many_sources_are_kept(
@@ -136,14 +130,51 @@ def test_only_so_many_sources_are_kept(
     failed.spend("a")
     failed.spend("d")
     # b was the one that failed longest ago.
-    assert [failed.wait(name) > 0 for name in "abcd"] == [True, False, True, True]
+    assert [failed.over(name) for name in "abcd"] == [True, False, True, True]
     assert len(failed) == 3
 
 
 def test_asking_keeps_nothing(clock: Clock) -> None:
     failed = FailedTokens(1, clock)
-    failed.wait("a")
+    failed.over("a")
     assert len(failed) == 0
+
+
+# Unproved tokens
+
+
+def test_a_source_over_its_limit_has_two_places(clock: Clock) -> None:
+    failed = FailedTokens(1, clock)
+    unproved = UnprovedTokens(10, failed)
+    with unproved.place("a") as one, unproved.place("a") as two:
+        with unproved.place("a") as three:
+            assert (one, two, three) == (True, True, True)
+        failed.spend("a")
+        with unproved.place("a") as late, unproved.place("b") as other:
+            assert (late, other) == (False, True)
+    with unproved.place("a") as again:
+        assert again
+    assert len(unproved) == 0
+
+
+def test_all_sources_together_have_an_end(clock: Clock) -> None:
+    unproved = UnprovedTokens(2, FailedTokens(60, clock))
+    with unproved.place("a"), unproved.place("b"):
+        with unproved.place("c") as third:
+            assert not third
+        # One that got no place gives none back.
+        with unproved.place("c") as third:
+            assert not third
+    with unproved.place("c") as third:
+        assert third
+
+
+def test_a_place_comes_back_after_a_crash(clock: Clock) -> None:
+    unproved = UnprovedTokens(1, FailedTokens(60, clock))
+    with pytest.raises(RuntimeError), unproved.place("a"):
+        raise RuntimeError
+    with unproved.place("a") as found:
+        assert found
 
 
 # Known tokens

@@ -2,7 +2,8 @@
 
 import asyncio
 import json
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
+from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx2
@@ -322,6 +323,8 @@ async def test_a_limit_at_open_is_a_429_with_its_wait() -> None:
         return httpx2.Response(429, headers={"retry-after": "42"})
 
     door = Door({GOOD: limited})
+    await door.send(f"{GOOD}-first")
+    door.passed.clear()
     found = await door.send(GOOD)
     check_refusal(found, 429)
     assert found.headers["retry-after"] == "42"
@@ -380,67 +383,125 @@ def with_junk(**settings: Any) -> Door:
     return Door(refused, **settings)
 
 
-async def test_failed_tokens_are_limited_by_source() -> None:
+async def over_its_limit(door: Door, ip: str = "203.0.113.1") -> None:
+    """Fail until this source has only its two places."""
+    for number in range(40, 43):
+        await door.send(junk(number), ip=ip)
+
+
+@asynccontextmanager
+async def busy(door: Door, *tokens: str, **more: Any) -> AsyncIterator[None]:
+    """Keep these tokens waiting for OPEN inside the block."""
+    before = len(door.open.tokens)
+    door.open.open.clear()
+    async with asyncio.TaskGroup() as group:
+        for token in tokens:
+            group.create_task(door.ask(f"Bearer {token}", **more))
+        while len(door.open.tokens) < before + len(tokens):
+            await asyncio.sleep(0)
+        try:
+            yield
+        finally:
+            door.open.open.set()
+
+
+async def test_a_source_over_its_limit_is_slowed_and_still_asked_about() -> None:
     door = with_junk(failed_tokens_per_minute=3)
-    statuses = [(await door.send(junk(n))).status_code for n in range(5)]
-    assert statuses == [401, 401, 401, 429, 429]
-    assert len(door.open.tokens) == 3
-    limited = await door.send(junk(6))
-    check_refusal(limited, 429)
-    assert limited.headers["retry-after"] == "20"
-    assert door.exchange.counts.limited == 3
-    # Another source is not limited.
-    assert (await door.send(junk(7), ip="203.0.113.2")).status_code == 401
-    door.clock.now += 20
-    assert (await door.send(junk(8))).status_code == 401
+    await over_its_limit(door)
+    assert (await door.send(junk(0))).status_code == 401
+    async with busy(door, junk(1), junk(2)):
+        limited = await door.send(junk(3))
+        check_refusal(limited, 429)
+        assert limited.headers["retry-after"] == "1"
+        assert "www-authenticate" not in limited.headers
+        assert junk(3) not in door.open.tokens
+        assert door.exchange.counts.limited == 1
+    # A new good token gets in as soon as there is a place.
+    assert (await door.send(GOOD)).status_code == 200
+
+
+async def test_a_source_under_its_limit_has_more_places() -> None:
+    door = with_junk(failed_tokens_per_minute=4)
+    await over_its_limit(door)
+    async with busy(door, junk(1), junk(2), junk(3)):
+        pass
+    assert door.exchange.counts.limited == 0
+
+
+async def test_another_source_is_not_slowed() -> None:
+    door = with_junk(failed_tokens_per_minute=3)
+    await over_its_limit(door)
+    async with busy(door, junk(1), junk(2)):
+        other = asyncio.create_task(door.send(junk(3), ip="203.0.113.2"))
+        while junk(3) not in door.open.tokens:
+            await asyncio.sleep(0)
+    assert (await other).status_code == 401
 
 
 async def test_a_forged_header_does_not_avoid_the_limit() -> None:
-    door = with_junk(failed_tokens_per_minute=1)
-    await door.send(junk(0))
-    for number in range(1, 5):
-        forged = {
-            "x-forwarded-for": f"198.51.100.{number}",
-            "forwarded": f"for=198.51.100.{number}",
-            "do-connecting-ip": f"198.51.100.{number}",
-        }
-        answer = await door.ask(f"Bearer {junk(number)}", headers=forged)
-        assert answer.status_code == 429
+    door = with_junk(failed_tokens_per_minute=3)
+    await over_its_limit(door)
+    async with busy(door, junk(1), junk(2)):
+        for number in range(1, 5):
+            forged = {
+                "x-forwarded-for": f"198.51.100.{number}",
+                "forwarded": f"for=198.51.100.{number}",
+                "do-connecting-ip": f"198.51.100.{number}",
+            }
+            answer = await door.ask(f"Bearer {junk(3)}", headers=forged)
+            assert answer.status_code == 429
 
 
-async def test_a_strangers_failures_do_not_stop_a_token_that_worked() -> None:
-    door = with_junk(failed_tokens_per_minute=2)
+async def test_a_known_token_is_never_slowed() -> None:
+    door = with_junk(failed_tokens_per_minute=3, max_concurrent_requests=4)
     assert (await door.send(GOOD)).status_code == 200
-    for number in range(5):
-        await door.send(junk(number))
-    assert (await door.send(GOOD)).status_code == 200
+    await over_its_limit(door)
+    # Every place for unproved tokens is taken too.
+    async with busy(door, junk(1), junk(2)):
+        known = asyncio.create_task(door.send(GOOD))
+        while door.open.tokens[-1] != GOOD:
+            await asyncio.sleep(0)
     # Still exchanged: a token that is known is not a token that is good.
-    assert door.open.tokens[-1] == GOOD
-    # A new token waits, which signs nobody out.
-    assert (await door.send(f"{GOOD}-new")).status_code == 429
+    assert (await known).status_code == 200
+
+
+async def test_unproved_tokens_get_half_of_the_slots() -> None:
+    door = with_junk(max_concurrent_requests=5)
+    async with busy(door, junk(1), junk(2)):
+        limited = await door.send(junk(3), ip="203.0.113.2")
+        check_refusal(limited, 429)
+        assert limited.headers["retry-after"] == "1"
+    assert (await door.send(GOOD)).status_code == 200
 
 
 async def test_a_held_token_is_no_guess() -> None:
     held = f"{GOOD}-held"
     door = Door(
-        {held: lambda: refuse(403, "mfa_required", "x")}, failed_tokens_per_minute=1
+        {held: lambda: refuse(403, "mfa_required", "x")}, max_concurrent_requests=2
     )
     await door.send(held)
-    await door.send(BAD)
-    assert (await door.send(held)).status_code == 200
+    async with busy(door, BAD):
+        known = asyncio.create_task(door.send(held))
+        while door.open.tokens[-1] != held:
+            await asyncio.sleep(0)
+    assert (await known).status_code == 200
 
 
 async def test_an_outage_and_a_limit_cost_the_source_nothing() -> None:
     down = f"{GOOD}-down"
-    busy = f"{GOOD}-busy"
+    over = f"{GOOD}-over"
     door = Door(
-        {down: lambda: httpx2.Response(500), busy: lambda: httpx2.Response(429)},
+        {down: lambda: httpx2.Response(500), over: lambda: httpx2.Response(429)},
         failed_tokens_per_minute=1,
     )
+    # A 429 is about a player only once the secret has worked.
+    assert (await door.send(GOOD)).status_code == 200
     for _ in range(3):
         assert (await door.send(down)).status_code == 503
-        assert (await door.send(busy)).status_code == 429
-    assert len(door.open.tokens) == 6
+        assert (await door.send(over)).status_code == 429
+    async with busy(door, down, over, f"{GOOD}-new"):
+        pass
+    assert door.exchange.counts.limited == 0
 
 
 async def test_a_token_that_ends_costs_its_source_nothing_once() -> None:
@@ -448,16 +509,19 @@ async def test_a_token_that_ends_costs_its_source_nothing_once() -> None:
     await door.send(GOOD)
     door.open.answers[GOOD] = lambda: refuse(400, "invalid_subject_token")
     assert (await door.send(GOOD)).status_code == 401
+    async with busy(door, *(f"{GOOD}-{number}" for number in range(3))):
+        pass
     # Now it is a token like any other, so the second failure counts.
     assert (await door.send(GOOD)).status_code == 401
-    assert (await door.send(GOOD)).status_code == 429
+    async with busy(door, f"{GOOD}-4", f"{GOOD}-5"):
+        assert (await door.send(f"{GOOD}-6")).status_code == 429
 
 
-async def test_a_token_from_an_unreadable_address_shares_one_limit() -> None:
-    door = with_junk(failed_tokens_per_minute=1)
-    assert (await door.send(junk(0), ip="planted")).status_code == 401
-    assert (await door.send(junk(1), ip="other")).status_code == 429
-    assert (await door.send(junk(2))).status_code == 401
+async def test_tokens_from_unreadable_addresses_share_one_limit() -> None:
+    door = with_junk(failed_tokens_per_minute=3)
+    await over_its_limit(door, ip="planted")
+    async with busy(door, junk(1), junk(2), ip="other"):
+        assert (await door.send(junk(3), ip="third")).status_code == 429
 
 
 # The metadata
