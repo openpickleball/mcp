@@ -29,7 +29,7 @@ def main() -> int:
         sys.exit(f"Give one version: {' or '.join(VERSIONS)}.")
     if not SUITE.exists():
         sys.exit("Install the suite: npm ci --ignore-scripts --prefix conformance")
-    version, port = sys.argv[1], _free_port()
+    version, port = sys.argv[1], free_port()
     server = subprocess.Popen(  # noqa: S603 - a fixed command
         [sys.executable, "-m", "conformance.serve", str(port)], cwd=HERE.parent
     )
@@ -55,7 +55,7 @@ def _run_suite(version: str, port: int) -> int:
         return done.returncode
 
 
-def _free_port() -> int:
+def free_port() -> int:
     with socket.socket() as found:
         found.bind(("127.0.0.1", 0))
         port: int = found.getsockname()[1]
