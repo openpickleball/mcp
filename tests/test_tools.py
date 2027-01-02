@@ -11,7 +11,7 @@ import re
 from typing import Any
 
 import httpx2
-import jsonschema  # type: ignore[import-untyped] # It ships no types.
+import jsonschema  # type: ignore[import-untyped]  # It ships no types.
 import pytest
 from mcp.types import CallToolResult, TextContent, Tool
 from starlette.applications import Starlette
@@ -326,7 +326,15 @@ async def test_a_rating_without_its_reliability_or_label_fails(
 
 @pytest.mark.parametrize(
     "body",
-    [None, [], "planted", {"code": CODE}, {"items": None, "count": 1}, {"items": []}],
+    [
+        None,
+        [],
+        "planted",
+        {"code": CODE},
+        {"items": None, "count": 1},
+        {"items": []},
+        {"code": CODE, "demonstration": True, "ratings": []},
+    ],
 )
 @each_tool
 async def test_an_answer_that_makes_no_sense_fails_without_its_text(
