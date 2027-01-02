@@ -1,4 +1,5 @@
 name: Deploy
+run-name: Deploy ${{ inputs.commit }}
 
 # Puts one published image in the live app. Only a person starts it, and another
 # step waits until a reviewer approves. docs/hosting.md has the steps.
@@ -73,7 +74,11 @@ jobs:
             --source-digest "$COMMIT" \
             --deny-self-hosted-runners
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
-          echo "To deploy: \`$IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+          {
+            echo "To deploy: commit [\`$COMMIT\`]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/commit/$COMMIT)"
+            echo
+            echo "Its image: \`$IMAGE@$digest\`"
+          } >> "$GITHUB_STEP_SUMMARY"
 
   deploy:
     name: deploy
@@ -112,7 +117,14 @@ jobs:
           trap 'rm -rf "$work"' EXIT
           doctl apps spec get "$APP_ID" --format json > "$work/live.json"
           python3 scripts/deploy_spec.py "$DIGEST" < "$work/live.json" > "$work/new.json"
-          doctl apps update "$APP_ID" --spec "$work/new.json" --wait > /dev/null
+          # An update that changes nothing starts no deployment, and doctl then
+          # fails while it waits for one.
+          if jq --exit-status --arg digest "$DIGEST" \
+            '.services[0].image.digest == $digest' "$work/live.json" > /dev/null; then
+            doctl apps create-deployment "$APP_ID" --wait > /dev/null
+          else
+            doctl apps update "$APP_ID" --spec "$work/new.json" --wait > /dev/null
+          fi
           active="$(doctl apps get "$APP_ID" --output json \
             | jq --raw-output '.[0].active_deployment.spec.services[0].image.digest')"
           if [ "$active" != "$DIGEST" ]; then

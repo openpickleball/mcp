@@ -131,6 +131,39 @@ def test_a_deploy_starts_only_by_hand_and_waits_for_a_person() -> None:
         assert "continue-on-error" not in str(job)
 
 
+def test_the_reviewer_sees_the_commit() -> None:
+    assert yaml.safe_load(DEPLOY.read_text())["run-name"].endswith(
+        "${{ inputs.commit }}"
+    )
+    steps = jobs(DEPLOY)["check"]["steps"]
+    [step] = [step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", "")]
+    summary = step["run"][step["run"].rindex("{\n") :]
+    assert "/commit/$COMMIT" in summary
+    assert "$IMAGE@$digest" in summary
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "git merge-base --is-ancestor",
+        "python3 scripts/check_environment.py",
+        "gh attestation verify",
+    ],
+)
+def test_a_deploy_is_checked_before_it_can_use_the_environment(command: str) -> None:
+    # The job with the environment needs this one.
+    steps = jobs(DEPLOY)["check"]["steps"]
+    found = [
+        line
+        for step in steps
+        for line in step.get("run", "").splitlines()
+        if line.strip().startswith(command)
+    ]
+    assert len(found) == 1
+    # Nothing may hide that a check failed.
+    assert "|| " not in "".join(step.get("run", "") for step in steps)
+
+
 def test_the_first_check_of_a_deploy_is_the_branch() -> None:
     first = jobs(DEPLOY)["check"]["steps"][0]
     assert first["env"]["REF"] == "${{ github.ref }}"
