@@ -1,8 +1,14 @@
 # Host the server
 
-OPEN hosts this server at `https://mcp.openpb.org/mcp`, in one small container on DigitalOcean App Platform, for $5.00 a month. It has its own DigitalOcean team, so nothing that deploys it can reach OPEN's production.
+OPEN hosts this server at `https://mcp.openpb.org/mcp`, in one small container on DigitalOcean App Platform, for $5.00 a month. The app is `open-mcp`, in the project OPEN-MCP.
 
-Nothing here is set up yet. A maintainer does it once, by hand, in the order below.
+**The project is in the same DigitalOcean team as OPEN's production** (the owner's decision of 2027-01-02, backend ADR 0159). DigitalOcean describes no way to limit a token to one app, so a token that can deploy this server could also change production. That is why:
+
+- **This repository has no DigitalOcean token** in its settings on GitHub, and no workflow deploys. A test checks the workflows. Never add one.
+- **A maintainer deploys by hand,** with their own login, and a script that changes only this app. See [Deploy](#deploy).
+- **The server itself holds no DigitalOcean token.** Somebody who takes over the container gets no way to production from it.
+
+Steps 1 to 4 below were done on 2027-01-02. Step 5 needs a backend release with the token exchange (openpickleball/backend#945), and step 6 needs step 5.
 
 **No player can connect until OPEN approves an assistant** for this server, which a moderator does in the backend. That must wait until every step here has passed. So a step that fails locks nobody out. If you cannot repair it, see [Cut it off](#cut-it-off).
 
@@ -12,7 +18,7 @@ Nothing here is set up yet. A maintainer does it once, by hand, in the order bel
 | --- | --- | --- |
 | A pull request | The checks in `ci.yml`. They build the image and test it | Anyone |
 | A merge to `main` | The same checks. Then `publish` pushes the image that passed to `ghcr.io/openpickleball/mcp:<commit>`, and signs where it came from | GitHub |
-| A deploy | `deploy.yml`, for one commit that you name | A maintainer starts it, and a reviewer approves it |
+| A deploy | `scripts/deploy.sh`, for one commit that you name | A maintainer, by hand |
 
 **A merge deploys nothing.** `publish` does not run on a pull request, so never make it a required check.
 
@@ -22,71 +28,50 @@ Do these in order. Each has a check. Do not go on until it passes.
 
 ### 1. Make the image public
 
-The first merge publishes the image as private. On the package's page (organization, Packages, `mcp`, Package settings), change its visibility to public. It holds only what is in this repository. Until then every deploy stops at its first job.
+The first merge publishes the image as private. On the package's page (organization, Packages, `mcp`, Package settings), change its visibility to public. It holds only what is in this repository.
 
-Check, with a commit on `main`. It prints the digest, which step 4 needs:
+Check, with a commit on `main`. It prints the digest, which step 3 needs:
 
 ```bash
 docker logout ghcr.io; docker buildx imagetools inspect ghcr.io/openpickleball/mcp:<commit>
 ```
 
-### 2. Make the DigitalOcean team
+### 2. Make the project
 
-Make a new team, only for this server. Turn on the rule that every member needs two-factor sign-in. Never add production or its tokens to this team.
+In OPEN's DigitalOcean team, make the project `OPEN-MCP`. A project only groups things: it keeps nobody out.
 
-Check: the team's Apps page is empty, and its settings show that two-factor is required.
-
-### 3. Make the secret
-
-In a console of OPEN's backend in production:
+Check: it is in the list, with its id, which step 3 needs. `<login>` is the name of your saved login of `doctl` for that team (`doctl auth list`):
 
 ```bash
-python manage.py mcp_server_secret rotate
+doctl projects list --context <login> --format ID,Name
 ```
 
-It shows the secret once. Put it straight into step 4. Never paste it into an issue, a chat, or a file that stays.
+### 3. Make the app
 
-Check: `python manage.py mcp_server_secret status` shows one current secret.
+The app starts with a made-up secret, so the real one is never in a file. With it nobody can sign in.
 
-### 4. Make the app
-
-1. In the new team, make a custom token with `app:create` and `app:read`, and the shortest end date there is. If DigitalOcean adds read scopes that these two need, keep them. It is only for this step.
-2. Copy the app's description to a file that only you can read: `install -m 600 .do/app.yaml ~/open-mcp-app.yaml`. In the copy, set the digest from step 1, and add a `value` to `OPEN_EXCHANGE_SECRET` and to `SENTRY_DSN`. Leave `SENTRY_DSN` out if there is no Sentry project yet.
-3. Give the token to this terminal. Run this line alone. It waits and shows nothing: paste the token, and press Enter. So the token does not reach the shell's history:
+1. Copy the app's description: `cp .do/app.yaml ~/open-mcp-app.yaml`. In the copy, set the digest from step 1, give `OPEN_EXCHANGE_SECRET` a `value` of 43 zeros in quotes, and leave `SENTRY_DSN` out.
+2. See what it costs. This makes nothing. It must say 5.00 a month:
 
 ```bash
-read -rs DIGITALOCEAN_ACCESS_TOKEN
+doctl apps propose --context <login> --spec ~/open-mcp-app.yaml
 ```
 
-Then list the team's apps. `--context default` matters: when another saved login of `doctl` is selected, `doctl` uses that one and ignores this token.
+3. Make the app. **The $5.00 a month starts here:**
 
 ```bash
-export DIGITALOCEAN_ACCESS_TOKEN
-doctl apps list --context default --format ID,Spec.Name
+doctl apps create --context <login> --project-id <project> --spec ~/open-mcp-app.yaml --wait --format ID,DefaultIngress
 ```
 
-4. **The list must be empty.** If it shows any app, the token is for the wrong team: stop. Else create the app:
+4. If that fails, look for `open-mcp` with `doctl apps list --context <login>` before you try again. If it is there, repair that one in App Platform. Do not make a second one.
 
-```bash
-doctl apps create --context default --spec ~/open-mcp-app.yaml --wait --format ID,DefaultIngress
-```
+Check:
 
-5. If that fails, list the apps again. With no app in the list, correct the file and create it again. With `open-mcp` in the list, the app exists: look at its deployment in App Platform. If it still runs, wait. If it failed, read its log and repair it there. Do not create a second one. If you give up, still do the next step, and delete the token in the team's settings.
-6. When the app is live, delete the file:
-
-```bash
-rm ~/open-mcp-app.yaml; unset DIGITALOCEAN_ACCESS_TOKEN
-```
-
-App Platform encrypts both values.
-
-Check all of these:
-
-- The app is live with one container of the size `apps-s-1vcpu-0.5gb`, and both values show as encrypted.
+- The app is live with one container of the size `apps-s-1vcpu-0.5gb`, and the secret shows as encrypted.
 - `https://<the app's own address>/health` answers `{"status":"ok"}`.
-- The file is gone, and **the token is deleted** in the team's settings. It could create apps that cost money.
+- OPEN's other apps are as they were.
 
-### 5. Point the domain at it
+### 4. Point the domain at it
 
 At the DNS host of `openpb.org`, add a `CNAME` record from `mcp` to the app's own address. Make it a plain record ("DNS only" at Cloudflare). **Never turn on the DNS host's own proxy for it.** With that proxy, every player seems to come from the proxy's address, and the limit on failed tokens counts them all as one.
 
@@ -96,6 +81,18 @@ Check. `dig +short mcp.openpb.org` shows the app's own address, which ends in `o
 curl https://mcp.openpb.org/health
 curl --include --request POST https://mcp.openpb.org/mcp
 ```
+
+### 5. Put in the secret
+
+In a console of OPEN's backend in production:
+
+```bash
+python manage.py mcp_server_secret rotate
+```
+
+It shows the secret once. Put it straight into the app's settings in App Platform, as the value of `OPEN_EXCHANGE_SECRET`, encrypted. Never paste it into an issue, a chat, or a file. To get error reports, add `SENTRY_DSN` there in the same way.
+
+Check: `python manage.py mcp_server_secret status` shows one current secret. Then do the three checks under [Change the secret](#change-the-secret).
 
 ### 6. Check the client's address
 
@@ -118,63 +115,31 @@ Check: every answer is a 401 or a 429, and **some are 429**. How many depends on
 
 Check: on the second computer **all 50 answers are 401**, and the first computer has some 429 at the end. If the second computer has any 429, both share one limit. Stop here too, and look at which header App Platform sets. In tests, a second computer that shared the limit got from about 10 to nearly 50 answers of 429, and one that did not got none, also when OPEN was slow.
 
-Any other answer, such as a 503, says nothing about this. Look at the server's log, wait two minutes so that the limit is full again, and do the half again.
-
-### 7. Make the token that deploys
-
-In the new team, make a custom token with only `app:read` and `app:update`. If DigitalOcean adds read scopes that these two need, keep them. Give it an end date, and write that date in a calendar. It can never create or delete an app.
-
-Check: it sees this one app, and no other. Run this line alone. It waits and shows nothing: paste the token, and press Enter.
-
-```bash
-read -rs DIGITALOCEAN_ACCESS_TOKEN
-```
-
-Then, with `--context default` as in step 4:
-
-```bash
-export DIGITALOCEAN_ACCESS_TOKEN
-doctl apps list --context default --format ID,Spec.Name; unset DIGITALOCEAN_ACCESS_TOKEN
-```
-
-### 8. Make the GitHub environment
-
-In this repository's settings, make the environment `production`:
-
-- Required reviewers: at least one maintainer, by name.
-- "Allow administrators to bypass configured protection rules": off.
-- Deployment branches: selected branches, and only `main`.
-- An environment secret `DIGITALOCEAN_ACCESS_TOKEN`, with the token from step 7. Never a repository or an organization secret.
-- An environment variable `DIGITALOCEAN_APP_ID`, with the app's id.
-
-Check. It prints nothing when all is right:
-
-```bash
-e=repos/openpickleball/mcp/environments/production; gh api $e > /tmp/e.json && gh api $e/deployment-branch-policies > /tmp/p.json && python3 scripts/check_environment.py /tmp/e.json /tmp/p.json
-```
-
-Each deploy checks this again before it uses the environment.
-
-### 9. Deploy once
-
-Follow "Deploy" below with the newest commit on `main`.
-
-Check: the run is green, and it waited for the reviewer.
+Any other answer, such as a 504, says nothing about this. Look at the server's log, wait two minutes so that the limit is full again, and do the half again.
 
 ## Deploy
 
-1. Open Actions, Deploy, "Run workflow", on the branch `main`. Give the full SHA of the commit.
-2. The job `check` makes sure that the commit is on `main`, that the environment waits for a person, and that CI on `main` built and signed the image for that commit.
-3. A reviewer looks at the commit, which the run's name and its summary show, and approves.
-4. The job `deploy` changes the digest in the live app, waits, and checks the health, the 401, and the metadata. If the app's spec names that digest already, it deploys the same image again.
+You need `doctl` with a saved login for OPEN's team, `gh`, `docker` with buildx, and `jq`. From a checkout of this repository, on the newest `main`:
 
-It changes only the digest. It refuses an app with a second container, a larger one, or anything else in it, and a token that sees another app. To change something else, such as a setting, a maintainer changes it in App Platform by hand, and `.do/app.yaml` in the same way in a pull request.
+```bash
+scripts/deploy.sh <full SHA of a commit on main> <login>
+```
 
-**A deploy that waits for approval holds up the next one.** If you need another one now, such as to go back, reject the one that waits first.
+It does this in order, and stops at the first thing that is wrong:
 
-If the new container does not become healthy, App Platform keeps the old one, and the run fails. The app's spec still names the bad image, though, so the next change of any kind would start it again. **Go back at once, before you change anything else**, a setting or the secret included.
+1. The commit is on `main`, and CI on `main` built and signed the image for it.
+2. The login sees exactly one app `open-mcp`. The script changes that one and no other.
+3. The live app is still the one small container. It refuses an app with a second container, a larger one, or anything else in it.
+4. It changes only the digest, and waits. If the app's spec names that digest already, it deploys the same image again.
+5. The app runs the new image, and the health, the 401, and the metadata are right.
 
-**Go back.** Run Deploy with the commit that worked before. Its image is still there.
+To change something else, such as a setting, a maintainer changes it in App Platform by hand, and `.do/app.yaml` in the same way in a pull request.
+
+**Look after the login.** It can change production too. Keep it on your own computer, never in GitHub, and delete it at DigitalOcean if it leaks.
+
+If the new container does not become healthy, App Platform keeps the old one, and the script fails. The app's spec still names the bad image, though, so the next change of any kind would start it again. **Go back at once, before you change anything else**, a setting or the secret included.
+
+**Go back.** Run the script with the commit that worked before. Its image is still there.
 
 ## Change the secret
 
@@ -187,7 +152,7 @@ If the new container does not become healthy, App Platform keeps the old one, an
 Check, in this order:
 
 1. App Platform shows the new deployment as live, and the server's log has a `server_started` line from **after** the change. Wait two more minutes, so that the old container is gone. Until then it can answer the next check, and it passes only because the old secret works for the rest of the hour.
-2. A made-up token gets a **401**, because OPEN took the secret and refused the token. A 503 most often means that OPEN did not take the secret, or that it is down. After a 429, wait a minute and try again:
+2. A made-up token gets a **401**, because OPEN took the secret and refused the token. A 504 most often means that OPEN did not take the secret, or that it is down. (The server answers 503, and App Platform puts a 504 and a page of its own in its place. The server's log has the 503.) After a 429, wait a minute and try again:
 
 ```bash
 curl --include --request POST --header "Authorization: Bearer $(printf %030d 0)" https://mcp.openpb.org/mcp
@@ -195,13 +160,13 @@ curl --include --request POST --header "Authorization: Bearer $(printf %030d 0)"
 
 3. Wait two minutes. The newest `exchange_counts` line in the log is from after that request, and its level is not `ERROR`.
 
-A wrong secret signs nobody out. Every token that the server sends to OPEN gets a 503. While tokens arrive, each minute has an `exchange_counts` line with the level `ERROR` and `broken` above 0. Sentry gets it only if `SENTRY_DSN` is set.
+A wrong secret signs nobody out. Every token that the server sends to OPEN gets a 503, which the client sees as a 504. While tokens arrive, each minute has an `exchange_counts` line with the level `ERROR` and `broken` above 0. Sentry gets it only if `SENTRY_DSN` is set.
 
 ## Cut it off
 
 - **Everything, at once:** run `python manage.py mcp_server_secret revoke` in a console of the backend in production. No request reads a player's data after that. The backend's runbook has the rest.
 - **One assistant:** suspend it in the backend's admin.
-- **The token that deploys:** delete it in the DigitalOcean team. The server keeps running.
+- **A login that deploys:** delete its token in the DigitalOcean team. The server keeps running.
 
 ## Does it fit?
 

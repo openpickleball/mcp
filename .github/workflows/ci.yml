@@ -167,8 +167,8 @@ jobs:
           if-no-files-found: error
           retention-days: 1
 
-  # Publishes only. deploy.yml deploys, by hand. This job's token can write, so it
-  # checks out nothing and runs nothing from the repository or the image.
+  # Publishes only. No workflow deploys: docs/hosting.md. This job's token can
+  # write, so it checks out nothing and runs nothing from the repository or image.
   publish:
     name: publish
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'

@@ -1,4 +1,4 @@
-"""A deploy changes one digest, and only behind a person's approval."""
+"""A deploy changes one digest in the live app's spec, and nothing else."""
 
 import io
 import json
@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import yaml
 
-from scripts import check_environment, deploy_spec
+from scripts import deploy_spec
 
 ROOT = Path(__file__).resolve().parent.parent
 OLD = f"sha256:{'0' * 64}"
@@ -150,83 +150,3 @@ def test_the_app_holds_no_secret_and_has_every_setting_it_needs() -> None:
     assert service["http_port"] == settings.port
     assert service["health_check"]["http_path"] == "/health"
     assert [domain["domain"] for domain in app["domains"]] == ["mcp.openpb.org"]
-
-
-# The environment that a person has to approve
-
-REVIEWERS = {
-    "type": "required_reviewers",
-    "reviewers": [{"type": "User", "reviewer": {"login": "made-up"}}],
-}
-ENVIRONMENT = {
-    "name": "production",
-    "can_admins_bypass": False,
-    "protection_rules": [{"type": "branch_policy"}, REVIEWERS],
-    "deployment_branch_policy": {
-        "protected_branches": False,
-        "custom_branch_policies": True,
-    },
-}
-POLICIES = {"total_count": 1, "branch_policies": [{"name": "main", "type": "branch"}]}
-
-
-def check(tmp_path: Path, environment: object, policies: object) -> None:
-    files = [tmp_path / "environment.json", tmp_path / "policies.json"]
-    for file, content in zip(files, (environment, policies), strict=True):
-        file.write_text(json.dumps(content))
-    with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(sys, "argv", ["check_environment.py", *map(str, files)])
-        check_environment.main()
-
-
-def test_a_protected_environment(tmp_path: Path) -> None:
-    check(tmp_path, ENVIRONMENT, POLICIES)
-
-
-BAD_ENVIRONMENTS: list[dict[str, Any]] = [
-    {"name": "other"},
-    {"can_admins_bypass": True},
-    {"can_admins_bypass": None},
-    {"protection_rules": []},
-    {"protection_rules": None},
-    {"protection_rules": [{"type": "required_reviewers", "reviewers": []}]},
-    {"protection_rules": [{"type": "wait_timer", "wait_timer": 30}]},
-    {"deployment_branch_policy": None},
-    {
-        "deployment_branch_policy": {
-            "protected_branches": True,
-            "custom_branch_policies": False,
-        }
-    },
-]
-
-
-@pytest.mark.parametrize("change", BAD_ENVIRONMENTS)
-def test_an_environment_that_is_not_protected(
-    tmp_path: Path, change: dict[str, Any]
-) -> None:
-    with pytest.raises(SystemExit, match="production"):
-        check(tmp_path, ENVIRONMENT | change, POLICIES)
-
-
-@pytest.mark.parametrize(
-    "branches",
-    [
-        [],
-        None,
-        [{"name": "*", "type": "branch"}],
-        [{"name": "main", "type": "tag"}],
-        [{"name": "main", "type": "branch"}, {"name": "x", "type": "branch"}],
-    ],
-)
-def test_an_environment_that_another_branch_can_use(
-    tmp_path: Path, branches: object
-) -> None:
-    with pytest.raises(SystemExit, match="main"):
-        check(tmp_path, ENVIRONMENT, {"branch_policies": branches})
-
-
-@pytest.mark.parametrize("content", [[], None, {}, {"message": "Not Found"}])
-def test_an_answer_that_is_no_environment(tmp_path: Path, content: object) -> None:
-    with pytest.raises(SystemExit):
-        check(tmp_path, content, content)
