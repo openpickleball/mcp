@@ -205,18 +205,19 @@ A wrong secret signs nobody out. Every token that the server sends to OPEN gets 
 
 ## Does it fit?
 
-The container has 512 MiB and one shared processor. Measured on 2027-01-02 with `loadtest/run.py`, which runs the real image with `--memory 512m --cpus 1`, a made-up OPEN, and a tool that returns 500 kB:
+The container has 512 MiB and one shared processor. Measured on 2027-01-02 with `loadtest/run.py`, which runs the real image with `--memory 512m --cpus 1`, and a made-up OPEN that answers with pages as large as they get:
 
 | Load | Requests | At once | A second | Memory at most |
 | --- | --- | --- | --- | --- |
-| Players who are new to the server | 12,000 | 32 | 1,324 | 69 MiB |
-| Tokens that fail, each from its own address | 12,000 | 32 | 2,036 | 71 MiB |
-| Tool calls with a large answer | 3,000 | 32 | 61 | 156 MiB |
-| All of these mixed, and more at once than the 32 slots | 3,000 | 100 | 107 | 157 MiB |
+| Players who are new to the server | 12,000 | 32 | 1,009 | 69 MiB |
+| Tokens that fail, each from its own address | 12,000 | 32 | 2,016 | 72 MiB |
+| Calls of every tool, in turn | 3,500 | 32 | 542 | 80 MiB |
+| Calls with the largest page: 50 doubles matches of five games, 85 kB from OPEN | 3,000 | 32 | 285 | 82 MiB |
+| Every tool, the list of tools, and tokens that fail, mixed, and more at once than the 32 slots | 3,000 | 100 | 672 | 83 MiB |
 
-The memory is the highest since the start, cached files included. Another run reached 176 MiB. So the server fits, with about 330 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The processor of this machine is faster than the container's, so the rates are only a guide.
+The memory is the highest since the start, cached files included. So the server fits, with about 430 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered, with no tool error. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The processor of this machine is faster than the container's, so the rates are only a guide.
 
-The real tools can need more. Measure again when they are here:
+Measure again after a change that can need more, such as a tool with larger pages:
 
 ```bash
 docker build -t open-mcp:load . && uv run python -m loadtest.run
