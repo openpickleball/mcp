@@ -1,11 +1,13 @@
 """Put an image's digest in the live app's spec, and change nothing else.
 
-    doctl apps spec get "$APP_ID" --format json \\
+    doctl apps spec get "$app" --format json \\
       | python3 scripts/deploy_spec.py sha256:... > new.json
+
+scripts/deploy.sh runs it.
 
 It refuses an app that is not the one small container that was decided on. The
 spec holds encrypted secrets, so an error names keys and never a value. Only the
-standard library, because it runs beside the token that can deploy.
+standard library, because it runs beside a login that can change production.
 """
 
 import json
