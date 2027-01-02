@@ -4,6 +4,8 @@ OPEN hosts this server at `https://mcp.openpb.org/mcp`, in one small container o
 
 Nothing here is set up yet. A maintainer does it once, by hand, in the order below.
 
+**No player can connect until OPEN approves an assistant** for this server, which a moderator does in the backend. That must wait until every step here has passed. So a step that fails locks nobody out. If you cannot repair it, see [Cut it off](#cut-it-off).
+
 ## What a merge does
 
 | Step | What runs | Who |
@@ -48,7 +50,7 @@ Check: `python manage.py mcp_server_secret status` shows one current secret.
 
 ### 4. Make the app
 
-1. In the new team, make a custom token with `app:create` and `app:read`, and the shortest end date there is. It is only for this step.
+1. In the new team, make a custom token with `app:create` and `app:read`, and the shortest end date there is. If DigitalOcean adds read scopes that these two need, keep them. It is only for this step.
 2. Copy the app's description to a file that only you can read: `install -m 600 .do/app.yaml ~/open-mcp-app.yaml`. In the copy, set the digest from step 1, and add a `value` to `OPEN_EXCHANGE_SECRET` and to `SENTRY_DSN`. Leave `SENTRY_DSN` out if there is no Sentry project yet.
 3. Give the token to this terminal. Run this line alone. It waits and shows nothing: paste the token, and press Enter. So the token does not reach the shell's history:
 
@@ -63,10 +65,16 @@ export DIGITALOCEAN_ACCESS_TOKEN
 doctl apps list --context default --format ID,Spec.Name
 ```
 
-4. **The list must be empty.** If it shows any app, the token is for the wrong team: stop. Else create the app, and then delete the file:
+4. **The list must be empty.** If it shows any app, the token is for the wrong team: stop. Else create the app:
 
 ```bash
 doctl apps create --context default --spec ~/open-mcp-app.yaml --wait --format ID,DefaultIngress
+```
+
+5. If that fails, list the apps again. With no app in the list, correct the file and create it again. With `open-mcp` in the list, the app exists: look at its deployment in App Platform. If it still runs, wait. If it failed, read its log and repair it there. Do not create a second one. If you give up, still do the next step, and delete the token in the team's settings.
+6. When the app is live, delete the file:
+
+```bash
 rm ~/open-mcp-app.yaml; unset DIGITALOCEAN_ACCESS_TOKEN
 ```
 
@@ -101,16 +109,16 @@ The limit on failed tokens counts by the header `do-connecting-ip`. Two things m
 seq 400 | xargs -P 15 -I{} sh -c 'curl --silent --output /dev/null --write-out "%{http_code}\n" --request POST --header "Authorization: Bearer $(printf %030d {})" --header "do-connecting-ip: 2001:db8:{}::1" https://mcp.openpb.org/mcp' | sort | uniq -c
 ```
 
-Check: every answer is a 401 or a 429, and **some are 429**. How many depends on how fast OPEN answers: in tests it was from about 40 to more than 300. If all 400 are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
+Check: every answer is a 401 or a 429, and **some are 429**. How many depends on how fast OPEN answers: in tests it was from about 40 to more than 300. If all 400 are 401, the forged address counts and the limit does not work. Stop: no assistant may be approved until this is repaired.
 
 **Second half: two networks are counted apart.** The first half also passes when the header is missing and the whole world shares one limit. So use two computers on two networks, such as one at home and one on a phone's connection.
 
 1. On the first computer, run the command above again, with `seq 2000` in place of `seq 400`. It takes about a minute.
 2. Fifteen seconds later, while it still runs, run the command on the second computer, with `seq 50` and `-P 5`.
 
-Check: on the second computer **all 50 answers are 401**, and the first computer has some 429 at the end. If the second computer has any 429, both share one limit. Stop, and look at which header App Platform sets. In tests, a second computer that shared the limit got from about 10 to nearly 50 answers of 429, and one that did not got none, also when OPEN was slow.
+Check: on the second computer **all 50 answers are 401**, and the first computer has some 429 at the end. If the second computer has any 429, both share one limit. Stop here too, and look at which header App Platform sets. In tests, a second computer that shared the limit got from about 10 to nearly 50 answers of 429, and one that did not got none, also when OPEN was slow.
 
-Any other answer, such as a 503, says nothing about this. Look at the server's log, and do the half again.
+Any other answer, such as a 503, says nothing about this. Look at the server's log, wait two minutes so that the limit is full again, and do the half again.
 
 ### 7. Make the token that deploys
 
@@ -173,15 +181,21 @@ If the new container does not become healthy, App Platform keeps the old one, an
 **Did the secret leak? Cut it off first:** run `python manage.py mcp_server_secret revoke` in a console of the backend in production. `rotate` alone lets the old secret work for one more hour. After `revoke` nobody can use the server until it has a new secret from the steps below. The backend's runbook says what else to do.
 
 1. In a console of the backend in production, run `python manage.py mcp_server_secret rotate`.
-2. **Within one hour**, put the new secret in the app's `OPEN_EXCHANGE_SECRET`, as an encrypted value. App Platform then starts a new container. After that hour the old secret stops.
+2. **Within one hour**, put the new secret, and not the old one again, in the app's `OPEN_EXCHANGE_SECRET`, as an encrypted value. App Platform then starts a new container. After that hour the old secret stops.
 3. Do not run `rotate` again in that hour.
 
 Check, in this order:
 
-1. The server's log has a `server_started` line from **after** the change. Without it the old container still runs, and it looks fine only because its secret works for the rest of the hour.
-2. After that line, there is an `exchange_counts` line with `granted` above 0, and none with the level `ERROR`.
+1. App Platform shows the new deployment as live, and the server's log has a `server_started` line from **after** the change. Wait two more minutes, so that the old container is gone. Until then it can answer the next check, and it passes only because the old secret works for the rest of the hour.
+2. A made-up token gets a **401**, because OPEN took the secret and refused the token. A 503 most often means that OPEN did not take the secret, or that it is down. After a 429, wait a minute and try again:
 
-A wrong secret signs nobody out. Every request gets a 503, and `broken` in the counts goes to Sentry, each minute until it is repaired.
+```bash
+curl --include --request POST --header "Authorization: Bearer $(printf %030d 0)" https://mcp.openpb.org/mcp
+```
+
+3. Wait two minutes. The newest `exchange_counts` line in the log is from after that request, and its level is not `ERROR`.
+
+A wrong secret signs nobody out. Every token that the server sends to OPEN gets a 503. While tokens arrive, each minute has an `exchange_counts` line with the level `ERROR` and `broken` above 0. Sentry gets it only if `SENTRY_DSN` is set.
 
 ## Cut it off
 
@@ -195,10 +209,10 @@ The container has 512 MiB and one shared processor. Measured on 2027-01-02 with 
 
 | Load | Requests | At once | A second | Memory at most |
 | --- | --- | --- | --- | --- |
-| Players who are new to the server | 12,000 | 32 | 1,300 | 68 MiB |
-| Tokens that fail, each from its own address | 12,000 | 32 | 1,994 | 71 MiB |
-| Tool calls with a large answer | 3,000 | 32 | 61 | 158 MiB |
-| All of these mixed, and more at once than the 32 slots | 3,000 | 100 | 110 | 158 MiB |
+| Players who are new to the server | 12,000 | 32 | 1,324 | 69 MiB |
+| Tokens that fail, each from its own address | 12,000 | 32 | 2,036 | 71 MiB |
+| Tool calls with a large answer | 3,000 | 32 | 61 | 156 MiB |
+| All of these mixed, and more at once than the 32 slots | 3,000 | 100 | 107 | 157 MiB |
 
 The memory is the highest since the start, cached files included. Another run reached 176 MiB. So the server fits, with about 330 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The processor of this machine is faster than the container's, so the rates are only a guide.
 

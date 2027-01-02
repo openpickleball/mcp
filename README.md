@@ -7,7 +7,7 @@ This repository is being set up. Players can sign in through their assistant, bu
 ## What it does and does not do
 
 - It reads OPEN with `GET` requests to `/api/v1/` only. Its one `POST` goes to OPEN's token exchange (see [Sign-in](#sign-in)). It cannot change anything.
-- It keeps nothing: no database, no files, no sessions, no cookies, no token, and no cache of players' data.
+- It stores nothing: no database, no files, no sessions, no cookies, no token, and no cache of players' data. Only in memory, for the limits below, it holds a keyed hash of tokens that worked, which count for one hour, and the addresses that failed tokens came from. Both can stay until the server restarts, or until 10,000 newer ones push them out.
 - Its logs and error reports hold no input, no output, no token, and no client address. A log line names the tool, the result, and the time it took.
 - It serves protocol versions 2026-07-28 and 2025-11-25 over Streamable HTTP, at `/mcp`. The SDK also accepts older versions, which nothing here tests.
 - `GET /health` answers `{"status": "ok"}`. That and the sign-in's metadata are the only two things that need no token.
@@ -31,7 +31,7 @@ docker build -t open-mcp .
 docker run --rm -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges --env-file .env --env HOST=0.0.0.0 open-mcp
 ```
 
-The server listens on `http://127.0.0.1:8080/mcp`.
+The server listens on `http://127.0.0.1:8080/mcp`. In the container, `localhost` is the container itself, so it does not reach a backend on your computer. On Linux, `--network host` in place of `-p` does, with `HOST=127.0.0.1`.
 
 ## Sign-in
 
@@ -56,7 +56,7 @@ OPEN does not limit tokens that fail, because one shared limit would let a stran
 - After `FAILED_TOKENS_PER_MINUTE` failures, that address is slowed down and never shut out: the server asks OPEN about at most 2 of its new tokens at once. One more gets a 429, and the client tries again after a second. A token that OPEN has not answered yet counts as failed until it does. The limit refills a little each second. An IPv6 address counts by its /48.
 - New tokens from all addresses together get at most half of the `MAX_CONCURRENT_REQUESTS`, so the other half is left for players who are signed in. One address gets at most half of that, so it cannot take the places of the others. This needs at least 4 requests at once. With fewer there is one place for everybody.
 - A token that worked in the last hour is not new, and skips both. The server remembers only a keyed hash of the token, in memory, and still asks OPEN each time.
-- **What is left:** while somebody floods the server from the same address, a player whose token is new, such as after a refresh, may have to try a few times. A flood from many addresses can do the same to every new token. So can many players at one address who all have new tokens at the same moment, such as after a restart. That is a 429, never a sign-out.
+- **What is left:** while somebody floods the server from the same address, a player whose token is new, such as after a refresh, may have to try a few times, or many times in a very strong flood. A flood from many addresses can do the same to every new token. So can many players at one address who all have new tokens at the same moment, such as after a restart. That is a 429, never a sign-out.
 - A token of the wrong shape gets a 401, and OPEN is not asked.
 - One token can have `MAX_REQUESTS_PER_TOKEN` requests at once, so one player cannot use every slot.
 
@@ -72,7 +72,7 @@ All settings are environment variables. `.env.example` lists them.
 | `MCP_ALLOWED_ORIGINS` | empty | Web pages that may call the server. Empty refuses every web page |
 | `MAX_REQUEST_BYTES` | `65536` | A larger request gets a 413 |
 | `MAX_CONCURRENT_REQUESTS` | `32` | One more gets a 503 at once. New tokens get at most half of them |
-| `REQUEST_TIMEOUT_SECONDS` | `30` | The time for a whole request. Its body must arrive within 3 seconds after the sign-in, or it gets a 408. After it the tool stops, and the request gets a 504 or its stream ends |
+| `REQUEST_TIMEOUT_SECONDS` | `30` | The time for a whole request. After it the tool stops, and the request gets a 504 or its stream ends. The request's body must arrive within 3 seconds after the sign-in, or it gets a 408 |
 | `API_CONNECT_TIMEOUT_SECONDS` | `3` | The time to connect to the API |
 | `API_READ_TIMEOUT_SECONDS` | `10` | The time to wait for the next part of an answer |
 | `API_TOTAL_TIMEOUT_SECONDS` | `15` | The time for a whole API call |
@@ -99,8 +99,8 @@ The server writes one JSON object on each line of its standard output. Its own l
 
 | Count | Meaning |
 | --- | --- |
-| `sent` | Exchanges that this server asked OPEN for. OPEN's own count should be the same. If OPEN counts more, somebody else may have the secret |
-| `granted`, `refused`, `held`, `throttled` | What OPEN said, as in the table above |
+| `sent` | Exchanges that this server asked OPEN for. OPEN shows no such total |
+| `granted`, `refused`, `held`, `throttled` | What OPEN said, as in the table above. OPEN counts the refused ones too, without tokens that only expired: on its Security tab, "Failed token exchanges", "The player's token is unknown or may not be used". Over the same hours, that should be about `refused` plus `failed` or less. If it is far more, somebody else may have the secret |
 | `failed` | OPEN was down or too slow |
 | `broken` | OPEN did not take this server's secret, or an answer made no sense. The line is then an `ERROR`, because somebody has to repair it |
 | `limited` | Not sent: too many new tokens at once, from one address or from all together |
