@@ -38,13 +38,14 @@ def jobs(path: Path) -> dict[str, dict[str, Any]]:
 
 def test_the_workflows_are_all_here() -> None:
     names = [path.stem for path in WORKFLOWS]
-    assert names == ["audit", "ci", "dco", "pull-request", "secrets"]
+    assert names == ["audit", "ci", "dco", "deploy", "pull-request", "secrets"]
     assert set(jobs(ROOT / ".github/workflows/ci.yml")) == {
         "lint",
         "types",
         "test",
         "conformance",
         "image",
+        "publish",
     }
 
 
@@ -56,11 +57,97 @@ def test_every_action_is_pinned_to_a_commit_with_its_version(path: Path) -> None
 
 
 @each_workflow
-def test_a_workflow_can_only_read(path: Path) -> None:
+def test_only_publishing_can_write(path: Path) -> None:
     workflow = yaml.safe_load(path.read_text())
     assert set(workflow["permissions"].values()) == {"read"}
-    for job in workflow["jobs"].values():
-        assert "permissions" not in job
+    writes = {
+        name: job["permissions"]
+        for name, job in workflow["jobs"].items()
+        if "permissions" in job
+    }
+    expected = {
+        "publish": {
+            "contents": "read",
+            "packages": "write",
+            "id-token": "write",
+            "attestations": "write",
+        }
+    }
+    assert writes == (expected if path.name == "ci.yml" else {})
+
+
+@each_workflow
+def test_no_value_is_written_into_a_script(path: Path) -> None:
+    # A value in the text of a script is run as code. It goes through env.
+    for job in jobs(path).values():
+        for step in job.get("steps", []):
+            assert "${{" not in step.get("run", "")
+
+
+def triggers(path: Path) -> dict[str, Any]:
+    # YAML reads the key "on" as true.
+    found: dict[str, Any] = yaml.safe_load(path.read_text())[True]
+    return found
+
+
+CI = ROOT / ".github/workflows/ci.yml"
+DEPLOY = ROOT / ".github/workflows/deploy.yml"
+ONLY_ON_MAIN = "github.event_name == 'push' && github.ref == 'refs/heads/main'"
+
+
+def test_an_image_is_published_only_from_main_after_every_check() -> None:
+    found = jobs(CI)
+    publish = found.pop("publish")
+    assert publish["if"] == ONLY_ON_MAIN
+    assert set(publish["needs"]) == set(found)
+    # It has a token that writes, so it runs nothing from the repository.
+    used = [step["uses"].split("@")[0] for step in publish["steps"] if "uses" in step]
+    assert used == ["actions/download-artifact", "actions/attest"]
+    scripts = "".join(step.get("run", "") for step in publish["steps"])
+    assert "docker run" not in scripts
+    assert "docker build" not in scripts
+    [upload] = [
+        step
+        for step in found["image"]["steps"]
+        if step.get("uses", "").startswith("actions/upload-artifact@")
+    ]
+    assert upload["if"] == ONLY_ON_MAIN
+    assert upload["with"]["retention-days"] == 1
+
+
+def test_a_deploy_starts_only_by_hand_and_waits_for_a_person() -> None:
+    assert set(triggers(DEPLOY)) == {"workflow_dispatch"}
+    found = jobs(DEPLOY)
+    assert set(found) == {"check", "deploy"}
+    # GitHub makes an environment without protection when a job first names it.
+    # So the job that checks the protection comes first and names none.
+    assert "environment" not in found["check"]
+    assert "secrets." not in str(found["check"])
+    assert found["deploy"]["needs"] == "check"
+    assert found["deploy"]["environment"] == "production"
+    assert found["deploy"]["concurrency"]["cancel-in-progress"] is False
+    for job in found.values():
+        assert "if" not in job
+        assert "continue-on-error" not in str(job)
+
+
+def test_the_first_check_of_a_deploy_is_the_branch() -> None:
+    first = jobs(DEPLOY)["check"]["steps"][0]
+    assert first["env"]["REF"] == "${{ github.ref }}"
+    assert 'test "$REF" = refs/heads/main' in first["run"]
+
+
+def test_a_deploy_installs_the_one_doctl_action_that_is_allowed() -> None:
+    # The organization allows only this commit, so another one could not run.
+    [step] = [
+        step
+        for step in jobs(DEPLOY)["deploy"]["steps"]
+        if step.get("uses", "").startswith("digitalocean/")
+    ]
+    sha = "3cb3953159719656269e044e0e24ca16dd2a690f"
+    assert step["uses"] == f"digitalocean/action-doctl@{sha}"
+    assert step["with"]["no_auth"] is True
+    assert re.fullmatch(r"\d+\.\d+\.\d+", step["with"]["version"])
 
 
 @each_workflow
