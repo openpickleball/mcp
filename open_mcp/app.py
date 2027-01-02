@@ -25,6 +25,7 @@ from open_mcp.logs import ExchangeCounts, log_event, request_id
 from open_mcp.server import ToolLogMiddleware
 from open_mcp.settings import Settings
 from open_mcp.sign_in import (
+    GIVE_BACK,
     MCP_PATH,
     METADATA_PATH,
     SignIn,
@@ -151,15 +152,22 @@ class RequestLimits:
 
     async def _times_out(self, scope: Scope, receive: Receive, send: Send) -> bool:
         """Run the request in a slot. The time covers the body and the answer."""
+        held = True
+
+        def give_back() -> None:
+            nonlocal held
+            self._free_slots += held
+            held = False
+
         self._free_slots -= 1
         try:
             async with asyncio.timeout(self._timeout) as limit:
-                await self._app(scope, receive, send)
+                await self._app({**scope, GIVE_BACK: give_back}, receive, send)
         except TimeoutError:
             if not limit.expired():
                 raise
         finally:
-            self._free_slots += 1
+            give_back()
         return limit.expired()
 
     async def _finish(self, scope: Scope, receive: Receive, answer: "_Answer") -> None:

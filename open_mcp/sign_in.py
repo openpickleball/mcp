@@ -48,6 +48,8 @@ MCP_PATH: Final = "/mcp"
 
 # Where a request's scope carries what OPEN said, a `Granted` or a `Held`.
 OUTCOME: Final = "open_mcp.outcome"
+# Where it carries the function that gives the request's slot back early.
+GIVE_BACK: Final = "open_mcp.give_back"
 
 _BEARER = re.compile(rb"(?i:bearer) +([A-Za-z0-9._~+/-]+=*)")
 _SHORTEST_TOKEN, _LONGEST_TOKEN = 20, 128
@@ -128,18 +130,18 @@ class SignIn:
             return
         token = await self._token(scope)
         if isinstance(token, JSONResponse):
-            await token(scope, receive, send)
+            await _refuse(token, scope, receive, send)
             return
         digest = self._known.digest(token)
         if self._at_once[digest] >= self._most_at_once:
             busy = refusal(429, "Too many requests at once. Try again soon.", wait=1)
-            await busy(scope, receive, send)
+            await _refuse(busy, scope, receive, send)
             return
         self._at_once[digest] += 1
         try:
             outcome = await self._trade(token, scope)
             if isinstance(outcome, JSONResponse):
-                await outcome(scope, receive, send)
+                await _refuse(outcome, scope, receive, send)
             else:
                 await self._pass_on(_signed_in(scope, outcome), receive, send)
         finally:
@@ -155,7 +157,7 @@ class SignIn:
             slow = refusal(408, "The request took too long to arrive.")
             # The rest of the body would else come before the next request.
             slow.headers["Connection"] = "close"
-            await slow(scope, receive, send)
+            await _refuse(slow, scope, receive, send)
             return
         waiting = [first] if first is not None else []
 
@@ -237,6 +239,15 @@ class SignIn:
                 return refusal(
                     503, "OPEN cannot answer now. Try again soon.", wait=_OUTAGE_WAIT
                 )
+
+
+async def _refuse(
+    answer: JSONResponse, scope: Scope, receive: Receive, send: Send
+) -> None:
+    """Send a refusal without a slot, because the client may never read it."""
+    if give_back := scope.get(GIVE_BACK):
+        give_back()
+    await answer(scope, receive, send)
 
 
 def _signed_in(scope: Scope, outcome: Granted | Held) -> Scope:
