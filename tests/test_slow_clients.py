@@ -1,0 +1,83 @@
+"""A client that sends slowly, or does not read, cannot hold the server's slots."""
+
+import asyncio
+import logging
+
+import pytest
+
+from tests.serving import MODERN, VERSIONS, client, serving, tool_call
+from tests.test_app import app, errors, events, open_socket, raw, works
+from tests.test_logs import Capture
+
+pytestmark = pytest.mark.anyio
+
+
+@pytest.fixture
+def lines(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    handler = Capture()
+    monkeypatch.setattr(logging.getLogger(), "handlers", [handler])
+    logging.getLogger("open_mcp").setLevel(logging.INFO)
+    return handler.lines
+
+
+@pytest.fixture
+def short(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("open_mcp.sign_in.BODY_SECONDS", 0.5, raising=False)
+
+
+def unfinished(version: str, player: int = 0) -> bytes:
+    """A request whose body stops after its first part."""
+    call = tool_call(version, "quick")
+    call["headers"]["authorization"] = f"Bearer planted-slow-player-{player}"
+    return raw(call, length=5000)
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_a_body_that_does_not_arrive_ends_the_connection(
+    lines: list[str], short: None, version: str
+) -> None:
+    async with serving(app()) as url:
+        reader, writer = await open_socket(url)
+        writer.write(unfinished(version))
+        async with asyncio.timeout(3):
+            received = (await reader.read()).decode()
+        writer.close()
+    assert received.startswith("HTTP/1.1 408 ")
+    assert "connection: close" in received.lower()
+    assert "www-authenticate" not in received.lower()
+    event = events(lines)[0]
+    assert (event["event"], event["result"]) == ("request_refused", "408")
+    assert errors(lines) == []
+
+
+async def test_a_body_in_small_parts_has_no_more_time(short: None) -> None:
+    async with serving(app()) as url:
+        reader, writer = await open_socket(url)
+        writer.write(unfinished(MODERN))
+
+        async def drip() -> None:
+            while True:
+                writer.write(b" ")
+                await asyncio.sleep(0.1)
+
+        dripping = asyncio.create_task(drip())
+        async with asyncio.timeout(3):
+            assert b" 408 " in await reader.readline()
+        dripping.cancel()
+        writer.close()
+
+
+async def test_four_players_cannot_hold_every_slot(short: None) -> None:
+    async with serving(app()) as url, client(url) as http:
+        writers = []
+        for number in range(32):
+            _, writer = await open_socket(url)
+            writer.write(unfinished(MODERN, number % 4))
+            writers.append(writer)
+        async with asyncio.timeout(3):
+            while await works(http):
+                await asyncio.sleep(0.01)
+            while not await works(http):
+                await asyncio.sleep(0.05)
+        for writer in writers:
+            writer.close()
