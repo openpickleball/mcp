@@ -28,6 +28,7 @@ from open_mcp.server import build_server
 from open_mcp.settings import Settings
 from tests.api_stub import RecordingTransport, recorded
 from tests.envelopes import DSN, FileTransport
+from tests.open_stub import OpenStub
 
 
 async def echo(text: str, ctx: Context) -> str:
@@ -88,7 +89,7 @@ def main() -> None:
         settings = Settings(port=port, sentry_dsn=DSN)
         configure_logging()
         init_sentry(settings, transport)
-        serve(build_app(build_server(tools), settings), settings)
+        serve(build_app(build_server(tools), settings, OpenStub()), settings)
 
 
 if __name__ == "__main__":

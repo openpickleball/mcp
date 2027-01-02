@@ -69,7 +69,7 @@ def call_everything(url: str, version: str) -> None:
             ("planted-tool", {"text": "planted-input"}),
         ):
             call = tool_call(version, name, arguments)
-            call["headers"]["authorization"] = "Bearer planted-token"
+            call["headers"]["authorization"] = "Bearer planted-player-token"
             call["headers"]["mcp-param-text"] = "planted-param"
             call["headers"]["mcp-session-id"] = "planted-session"
             answer = http.post("/mcp?q=planted-query", **call)
@@ -166,7 +166,7 @@ def test_the_defaults_do_write_what_is_planted(version: str, tmp_path: Path) -> 
         "planted-origin",
         "planted-host",
         "planted-path",
-        "planted-token",
+        "planted-player-token",
         "planted-invalid",
         "planted-param",
         "planted-session",

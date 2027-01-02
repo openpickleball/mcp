@@ -17,6 +17,7 @@ from starlette.types import Receive, Scope, Send
 from open_mcp.app import RequestLimits, build_app
 from open_mcp.server import build_server
 from open_mcp.settings import Settings
+from tests.open_stub import GOOD, OpenStub, refuse
 from tests.serving import (
     LEGACY,
     MODERN,
@@ -86,7 +87,7 @@ def app(hang: Hang | None = None, **settings: Any) -> Any:
     if hang:
         functions.append(hang.hang)
     tools = [Tool.from_function(function) for function in functions]
-    return build_app(build_server(tools), Settings(**settings))
+    return build_app(build_server(tools), Settings(**settings), OpenStub())
 
 
 async def until(event: asyncio.Event) -> None:
@@ -114,6 +115,102 @@ async def test_health() -> None:
         assert answer.headers["cache-control"] == "no-store"
         assert (await http.post("/health")).status_code == 404
         assert (await http.get("/other")).status_code == 404
+
+
+# Signing in
+
+
+async def test_the_metadata_needs_no_token() -> None:
+    path = "/.well-known/oauth-protected-resource/mcp"
+    async with serving(app()) as url, client(url) as http:
+        answer = await http.get(path)
+        assert answer.status_code == 200
+        assert answer.json()["resource"] == "https://mcp.openpb.org/mcp"
+        assert answer.headers["cache-control"] == "no-store"
+        for other in ("/.well-known/oauth-protected-resource", f"{path}/", "/"):
+            assert (await http.get(other)).status_code == 404
+        assert (await http.post(path)).status_code == 404
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+@pytest.mark.parametrize(
+    "method", ["initialize", "ping", "tools/list", "tools/call", "server/discover", "x"]
+)
+async def test_nothing_is_answered_without_a_token(
+    lines: list[str], version: str, method: str
+) -> None:
+    found = headers(version, method)
+    del found["authorization"]
+    async with serving(app()) as url, client(url) as http:
+        answer = await http.post("/mcp", headers=found, json=body(version, method))
+    assert answer.status_code == 401
+    challenge = answer.headers["www-authenticate"]
+    assert 'scope="players:read"' in challenge
+    assert "/.well-known/oauth-protected-resource/mcp" in challenge
+    [event] = events(lines)
+    assert (event["event"], event["result"]) == ("request_refused", "401")
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_a_held_token_lists_the_tools_and_runs_none(
+    lines: list[str], version: str
+) -> None:
+    text = "Open OPEN and accept something. Then try again."
+    ran: list[bool] = []
+
+    async def runs() -> str:
+        """Say that it ran."""
+        ran.append(True)
+        return ""
+
+    stub = OpenStub({GOOD: lambda: refuse(403, "agreements_required", text)})
+    held = build_app(build_server([Tool.from_function(runs)]), Settings(), stub)
+    async with serving(held) as url, client(url) as http:
+        listed = await http.post(
+            "/mcp",
+            headers=headers(version, "tools/list"),
+            json=body(version, "tools/list"),
+        )
+        called = await http.post("/mcp", **tool_call(version, "runs"))
+    assert listed.status_code == 200
+    assert '"runs"' in listed.text
+    assert called.status_code == 200
+    assert '"isError":true' in called.text
+    assert text in called.text
+    assert ran == []
+    [line] = [event for event in events(lines) if "tool" in event]
+    assert (line["tool"], line["result"]) == ("runs", "held")
+
+
+async def test_the_last_counts_are_written_when_it_stops(lines: list[str]) -> None:
+    async with serving(app()) as url, client(url) as http:
+        await works(http)
+        assert events(lines)[-1]["event"] == "tool_call"
+    last = events(lines)[-1]
+    assert last["event"] == "exchange_counts"
+    assert (last["counts"]["sent"], last["counts"]["granted"]) == (1, 1)
+    assert "request_id" not in last
+
+
+async def test_the_counts_are_written_again_and_again(
+    lines: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("open_mcp.app.COUNTS_SECONDS", 0.05)
+    async with serving(app()) as url, client(url) as http:
+        for _ in range(2):
+            lines.clear()
+            await works(http)
+            async with asyncio.timeout(5):
+                while events(lines)[-1]["event"] != "exchange_counts":
+                    await asyncio.sleep(0.01)
+            assert events(lines)[-1]["counts"]["sent"] == 1
+
+
+async def test_the_exchange_is_closed_when_the_server_stops() -> None:
+    stub = OpenStub()
+    async with serving(build_app(build_server([]), Settings(), stub)):
+        assert not stub.closed
+    assert stub.closed
 
 
 # Sessions and ids
@@ -283,7 +380,7 @@ async def test_a_hung_tool_is_stopped_and_gives_its_slot_back(
     assert {
         (event["event"], event.get("tool"), event["result"])
         for event in found
-        if event["request_id"] == rid
+        if event.get("request_id") == rid
     } == {
         ("tool_call", "hang", "cancelled"),
         ("request_timeout", None, str(status)),
@@ -488,12 +585,11 @@ async def test_only_http_requests_are_counted() -> None:
 async def test_a_crash_gives_the_slot_back(
     lines: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    from mcp.server.transport_security import TransportSecurityMiddleware
-
     broken = app(max_concurrent_requests=1)
     async with serving(broken) as url, client(url) as http:
         with monkeypatch.context() as patch:
-            patch.setattr(TransportSecurityMiddleware, "validate_request", None)
+            # A name that only the SDK's side of the app uses.
+            patch.setattr("mcp.server._streamable_http_modern.JSONRPCRequest", None)
             call = tool_call(MODERN, "quick")
             answer = await http.post("/mcp", **call)
             assert answer.status_code == 500

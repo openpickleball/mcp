@@ -45,6 +45,7 @@ class OpenStub(httpx2.AsyncBaseTransport):
         self.answers = dict(answers or {})
         self.requests: list[httpx2.Request] = []
         self.tokens: list[str] = []
+        self.closed = False
         # Clear it to hold each exchange until it is set again.
         self.open = asyncio.Event()
         self.open.set()
@@ -58,3 +59,6 @@ class OpenStub(httpx2.AsyncBaseTransport):
         if isinstance(answer, Exception):
             raise answer
         return answer
+
+    async def aclose(self) -> None:
+        self.closed = True

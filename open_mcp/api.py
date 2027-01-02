@@ -1,5 +1,8 @@
 """The only way this server reads OPEN: `GET` requests to `/api/v1/`.
 
+Each request carries the API token of the tool call it is part of. A tool never
+sees a token, so it cannot send a wrong one.
+
 A failure becomes an `ApiError` with fixed
 text that says what to do next. It never repeats what the caller or the API
 sent, apart from the names of the fields the API did not accept.
@@ -9,7 +12,9 @@ import asyncio
 import datetime as dt
 import math
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from email.utils import parsedate_to_datetime
 from types import TracebackType
 from typing import Any, Literal, Self
@@ -18,10 +23,16 @@ import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
 from open_mcp.settings import Settings
-from open_mcp.transport import NarrowTransport, build_client
+from open_mcp.transport import NarrowTransport, RefusedRequestError, build_client
 
 ErrorCode = Literal[
-    "forbidden", "not_found", "invalid_input", "rate_limited", "unavailable", "timeout"
+    "forbidden",
+    "not_found",
+    "invalid_input",
+    "rate_limited",
+    "unavailable",
+    "timeout",
+    "held",
 ]
 
 # No dot, percent sign, or empty segment can pass, so a path cannot leave
@@ -44,6 +55,20 @@ _UNAVAILABLE = (
     "OPEN could not answer. Try again later, and tell the person if it goes on."
 )
 _TIMEOUT = "OPEN took too long to answer. Try again later, or ask for less at once."
+
+
+# A copy of the context goes to each task, so calls at once never share it.
+_api_token: ContextVar[str | None] = ContextVar("api_token", default=None)
+
+
+@contextmanager
+def acting_with(api_token: str) -> Iterator[None]:
+    """Everything read inside the block uses this token."""
+    reset = _api_token.set(api_token)
+    try:
+        yield
+    finally:
+        _api_token.reset(reset)
 
 
 class ApiError(ToolError):
@@ -95,16 +120,22 @@ class ApiClient:
         """Read one path, such as `/api/v1/players/{code}`, and return its JSON.
 
         `path` fills the names in braces. A query value of `None` is left out.
-        Raises `ApiError`, and never tries again.
+        Raises `ApiError`, and never tries again. A 401 is `unavailable`: the
+        token is this server's, and the client's next request gets a real 401 if
+        the player's own token has ended.
         """
         address = httpx2.URL(self._origin + _fill(template, path or {}))
         params = {k: v for k, v in (query or {}).items() if v is not None}
         return _read(await self._send(_with_query(address, params)))
 
     async def _send(self, url: httpx2.URL) -> httpx2.Response:
+        token = _api_token.get()
+        if token is None:
+            raise RefusedRequestError
+        headers = {"Authorization": f"Bearer {token}"}
         try:
             async with asyncio.timeout(self._total_timeout):
-                return await self._client.get(url)
+                return await self._client.get(url, headers=headers)
         except (TimeoutError, httpx2.TimeoutException):
             raise ApiError("timeout", _TIMEOUT) from None
         except (httpx2.RequestError, httpx2.InvalidURL, ValueError):

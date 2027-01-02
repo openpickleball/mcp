@@ -11,10 +11,12 @@ import time
 from collections.abc import Iterator
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import parse_qs
 
 import httpx2
 import pytest
 
+from tests.open_stub import grant
 from tests.serving import MODERN, body, headers
 from tests.test_leaks import free_port, wait_until_ready
 
@@ -34,22 +36,66 @@ def start(*code: str, **variables: str) -> subprocess.Popen[str]:
     )
 
 
+class RealOpen(ThreadingHTTPServer):
+    """A made-up OPEN on this machine that grants every token."""
+
+    def __init__(self) -> None:
+        super().__init__(("127.0.0.1", 0), RealOpenHandler)
+        self.paths: list[str] = []
+
+
+class RealOpenHandler(BaseHTTPRequestHandler):
+    server: RealOpen
+
+    def do_POST(self) -> None:
+        self.server.paths.append(self.path)
+        form = self.rfile.read(int(self.headers["content-length"])).decode()
+        [token] = parse_qs(form)["subject_token"]
+        content = grant(token).content
+        self.send_response(200)
+        self.send_header("content-length", str(len(content)))
+        self.end_headers()
+        self.wfile.write(content)
+
+    def log_message(self, format: str, *args: object) -> None:
+        """Print nothing."""
+
+
+@pytest.fixture
+def real_open() -> Iterator[RealOpen]:
+    server = RealOpen()
+    thread = threading.Thread(target=server.serve_forever)
+    thread.start()
+    yield server
+    server.shutdown()
+    thread.join()
+    server.server_close()
+
+
 each_signal = pytest.mark.parametrize("stop", [signal.SIGTERM, signal.SIGINT])
 
 
 @each_signal
-def test_it_serves_no_tools_yet_and_stops_cleanly(stop: signal.Signals) -> None:
+def test_it_serves_no_tools_yet_and_stops_cleanly(
+    stop: signal.Signals, real_open: RealOpen
+) -> None:
     port = free_port()
-    server = start(PORT=str(port))
+    origin = f"http://127.0.0.1:{real_open.server_port}"
+    server = start(PORT=str(port), OPEN_API_BASE_URL=origin)
     url = f"http://127.0.0.1:{port}"
     try:
         wait_until_ready(f"{url}/health")
         health = httpx2.get(f"{url}/health", trust_env=False)
-        tools = httpx2.post(
-            f"{url}/mcp",
-            headers=headers(MODERN, "tools/list"),
-            json=body(MODERN, "tools/list"),
-            trust_env=False,
+        signed_in = headers(MODERN, "tools/list")
+        stranger = {k: v for k, v in signed_in.items() if k != "authorization"}
+        tools, refused = (
+            httpx2.post(
+                f"{url}/mcp",
+                headers=found,
+                json=body(MODERN, "tools/list"),
+                trust_env=False,
+            )
+            for found in (signed_in, stranger)
         )
     finally:
         server.send_signal(stop)
@@ -57,10 +103,17 @@ def test_it_serves_no_tools_yet_and_stops_cleanly(stop: signal.Signals) -> None:
     assert health.json() == {"status": "ok"}
     assert "server" not in health.headers
     assert tools.json()["result"]["tools"] == []
+    assert refused.status_code == 401
+    assert real_open.paths == ["/oauth/exchange/"]
     assert server.returncode == 0
     assert stderr == ""
-    [line] = [json.loads(line) for line in stdout.splitlines()]
-    assert line["event"] == "server_started"
+    lines = [json.loads(line) for line in stdout.splitlines()]
+    assert [line["event"] for line in lines] == [
+        "server_started",
+        "request_refused",
+        "exchange_counts",
+    ]
+    assert lines[-1]["counts"]["granted"] == 1
 
 
 def test_a_bad_setting_stops_it_with_a_plain_message() -> None:
