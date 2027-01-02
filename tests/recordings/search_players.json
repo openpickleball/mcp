@@ -1,0 +1,59 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "items": [
+      {
+        "code": "P-7K3M-QX9H",
+        "display_name": "Made Up P.",
+        "city": "Sampleville",
+        "region": "Example State",
+        "ratings": {
+          "singles": {
+            "rating": 3.112,
+            "reliability": 25.9,
+            "reliability_level": "new",
+            "reliability_path": {
+              "target": 60.0,
+              "verified_matches_needed": 2,
+              "matches_needed_new_contacts": 5,
+              "matches_needed_same_contacts": null,
+              "connectivity_capped": false,
+              "assumed_match": {
+                "match_type": "league",
+                "best_of": 3,
+                "games_played": 3,
+                "game_target": 11,
+                "effective_weight": 1.116,
+                "played_on": "2027-01-02"
+              },
+              "engine_version": "1.2.0"
+            },
+            "provisional": true,
+            "established": false,
+            "spec_version": "pilot-1",
+            "demonstration": true,
+            "official": true,
+            "updated_at": "2027-01-02T18:54:39.820Z",
+            "matches_played": 14,
+            "last_played": "2026-12-17",
+            "planted_new_field": "planted-new-value"
+          }
+        },
+        "planted_new_field": "planted-new-value"
+      },
+      {
+        "code": "P-2B4D-6F8H",
+        "display_name": "Ann Made-Up",
+        "city": null,
+        "region": null,
+        "ratings": {},
+        "planted_new_field": "planted-new-value"
+      }
+    ],
+    "has_more": true,
+    "planted_new_field": "planted-new-value"
+  }
+}

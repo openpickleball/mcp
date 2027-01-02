@@ -1,0 +1,11 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "player": "P-7K3M-QX9H",
+    "profile_url": "https://app.example.org/players/P-7K3M-QX9H",
+    "planted_new_field": "planted-new-value"
+  }
+}

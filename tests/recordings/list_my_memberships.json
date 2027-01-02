@@ -1,0 +1,29 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": [
+    {
+      "club": "C-5E7G-9J3K",
+      "name": "Made Up Club",
+      "city": "Sampleville",
+      "region": "Example State",
+      "home_club": true,
+      "picture": {
+        "small": "https://api.example.org/club/small.webp",
+        "large": "https://api.example.org/club/large.webp"
+      },
+      "planted_new_field": "planted-new-value"
+    },
+    {
+      "club": "C-6F8H-2K4M",
+      "name": "Example Courts",
+      "city": "Testburg",
+      "region": "Example State",
+      "home_club": false,
+      "picture": null,
+      "planted_new_field": "planted-new-value"
+    }
+  ]
+}

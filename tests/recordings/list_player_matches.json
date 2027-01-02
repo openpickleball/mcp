@@ -1,0 +1,172 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "items": [
+      {
+        "code": "M-DF1R-H73B-S02Q",
+        "status": "confirmed",
+        "format": "doubles",
+        "played_on": "2026-12-17",
+        "best_of": 3,
+        "scoring_type": "side_out",
+        "game_target": 11,
+        "win_by": 2,
+        "score_cap": null,
+        "team_a": [
+          {
+            "code": "P-7K3M-QX9H",
+            "display_name": "Made Up P.",
+            "planted_new_field": "planted-new-value"
+          },
+          {
+            "code": "P-2B4D-6F8H",
+            "display_name": "Ann Made-Up",
+            "planted_new_field": "planted-new-value"
+          }
+        ],
+        "team_b": [
+          {
+            "code": "P-3C5E-7G9J",
+            "display_name": "Bo Example",
+            "planted_new_field": "planted-new-value"
+          },
+          {
+            "code": null,
+            "display_name": "Deleted player",
+            "planted_new_field": "planted-new-value"
+          }
+        ],
+        "games": [
+          {
+            "number": 1,
+            "team_a": 11,
+            "team_b": 4,
+            "planted_new_field": "planted-new-value"
+          },
+          {
+            "number": 2,
+            "team_a": 5,
+            "team_b": 11,
+            "planted_new_field": "planted-new-value"
+          },
+          {
+            "number": 3,
+            "team_a": 11,
+            "team_b": 9,
+            "planted_new_field": "planted-new-value"
+          }
+        ],
+        "my_team": "A",
+        "my_decision": "none",
+        "confirmed_by_team": {
+          "a": true,
+          "b": false
+        },
+        "event": {
+          "code": "E-GH0Y-99VG",
+          "name": "Made Up League",
+          "organizer": "G-Q92A-X9J1"
+        },
+        "club": {
+          "code": "C-5E7G-9J3K",
+          "name": "Made Up Club"
+        },
+        "sent_by_app": {
+          "name": "Made Up App"
+        },
+        "created_at": "2027-01-02T18:54:13.139Z",
+        "another_match": false,
+        "viewer_state": "needs-you",
+        "void_dispute": {
+          "open": true,
+          "ends_on": "2027-01-09",
+          "outcome": null,
+          "my_dispute": "open",
+          "can_dispute_until": null
+        },
+        "can_dispute": true,
+        "can_withdraw_dispute": false,
+        "rating_change": {
+          "delta": -0.27,
+          "provisional": false,
+          "demonstration": true
+        },
+        "planted_new_field": "planted-new-value"
+      },
+      {
+        "code": "M-4XVF-ERMH-AVTF",
+        "status": "pending",
+        "format": "singles",
+        "played_on": "2026-12-17",
+        "best_of": 3,
+        "scoring_type": "side_out",
+        "game_target": 11,
+        "win_by": 2,
+        "score_cap": null,
+        "team_a": [
+          {
+            "code": "P-4D6F-8H2K",
+            "display_name": "Cy Sample",
+            "planted_new_field": "planted-new-value"
+          }
+        ],
+        "team_b": [
+          {
+            "code": "P-7K3M-QX9H",
+            "display_name": "Made Up P.",
+            "planted_new_field": "planted-new-value"
+          }
+        ],
+        "games": [
+          {
+            "number": 1,
+            "team_a": 11,
+            "team_b": 0,
+            "planted_new_field": "planted-new-value"
+          }
+        ],
+        "my_team": "A",
+        "my_decision": "none",
+        "confirmed_by_team": {
+          "a": true,
+          "b": false
+        },
+        "event": {
+          "code": "E-GH0Y-99VG",
+          "name": "Made Up League",
+          "organizer": "G-Q92A-X9J1"
+        },
+        "club": {
+          "code": "C-5E7G-9J3K",
+          "name": "Made Up Club"
+        },
+        "sent_by_app": {
+          "name": "Made Up App"
+        },
+        "created_at": "2027-01-02T18:54:13.139Z",
+        "another_match": false,
+        "viewer_state": "needs-you",
+        "void_dispute": {
+          "open": true,
+          "ends_on": "2027-01-09",
+          "outcome": null,
+          "my_dispute": "open",
+          "can_dispute_until": null
+        },
+        "can_dispute": true,
+        "can_withdraw_dispute": false,
+        "rating_change": {
+          "delta": -0.27,
+          "provisional": false,
+          "demonstration": true
+        },
+        "planted_new_field": "planted-new-value"
+      }
+    ],
+    "count": 12,
+    "planted_new_field": "planted-new-value"
+  }
+}

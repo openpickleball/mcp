@@ -1,0 +1,200 @@
+{
+  "status": 200,
+  "headers": {
+    "content-type": "application/json"
+  },
+  "body": {
+    "code": "P-7K3M-QX9H",
+    "profile_url": "https://app.example.org/players/P-7K3M-QX9H",
+    "demonstration": true,
+    "ratings": {
+      "singles": {
+        "rating": 3.112,
+        "reliability": 25.9,
+        "reliability_level": "new",
+        "reliability_path": {
+          "target": 60.0,
+          "verified_matches_needed": 2,
+          "matches_needed_new_contacts": 5,
+          "matches_needed_same_contacts": null,
+          "connectivity_capped": false,
+          "assumed_match": {
+            "match_type": "league",
+            "best_of": 3,
+            "games_played": 3,
+            "game_target": 11,
+            "effective_weight": 1.116,
+            "played_on": "2027-01-02"
+          },
+          "engine_version": "1.2.0"
+        },
+        "provisional": true,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": true,
+        "updated_at": "2027-01-02T18:54:39.820Z",
+        "matches_played": 14,
+        "last_played": "2026-12-17",
+        "percentile": null,
+        "planted_new_field": "planted-new-value"
+      },
+      "doubles": {
+        "rating": 4.25,
+        "reliability": 71.3,
+        "reliability_level": "reliable",
+        "reliability_path": {
+          "target": 60.0,
+          "verified_matches_needed": 2,
+          "matches_needed_new_contacts": 5,
+          "matches_needed_same_contacts": null,
+          "connectivity_capped": false,
+          "assumed_match": {
+            "match_type": "league",
+            "best_of": 3,
+            "games_played": 3,
+            "game_target": 11,
+            "effective_weight": 1.116,
+            "played_on": "2027-01-02"
+          },
+          "engine_version": "1.2.0"
+        },
+        "provisional": true,
+        "established": true,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": true,
+        "updated_at": "2027-01-02T18:54:39.820Z",
+        "matches_played": 14,
+        "last_played": "2026-12-17",
+        "percentile": 83,
+        "planted_new_field": "planted-new-value"
+      },
+      "mixed_doubles": {
+        "rating": 4.01,
+        "reliability": 44.0,
+        "reliability_level": "building",
+        "reliability_path": {
+          "target": 60.0,
+          "verified_matches_needed": 2,
+          "matches_needed_new_contacts": 5,
+          "matches_needed_same_contacts": null,
+          "connectivity_capped": false,
+          "assumed_match": {
+            "match_type": "league",
+            "best_of": 3,
+            "games_played": 3,
+            "game_target": 11,
+            "effective_weight": 1.116,
+            "played_on": "2027-01-02"
+          },
+          "engine_version": "1.2.0"
+        },
+        "provisional": true,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": false,
+        "updated_at": "2027-01-02T18:54:39.820Z",
+        "matches_played": 14,
+        "last_played": "2026-12-17",
+        "percentile": 60,
+        "planted_new_field": "planted-new-value"
+      },
+      "doubles_men": {
+        "rating": 3.9,
+        "reliability": 12.5,
+        "reliability_level": "new",
+        "reliability_path": {
+          "target": 60.0,
+          "verified_matches_needed": 2,
+          "matches_needed_new_contacts": 5,
+          "matches_needed_same_contacts": null,
+          "connectivity_capped": false,
+          "assumed_match": {
+            "match_type": "league",
+            "best_of": 3,
+            "games_played": 3,
+            "game_target": 11,
+            "effective_weight": 1.116,
+            "played_on": "2027-01-02"
+          },
+          "engine_version": "1.2.0"
+        },
+        "provisional": true,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": false,
+        "updated_at": "2027-01-02T18:54:39.820Z",
+        "matches_played": 14,
+        "last_played": "2026-12-17",
+        "percentile": null,
+        "planted_new_field": "planted-new-value"
+      },
+      "doubles_women": {
+        "rating": 4.125,
+        "reliability": 31.0,
+        "reliability_level": "building",
+        "reliability_path": {
+          "target": 60.0,
+          "verified_matches_needed": 2,
+          "matches_needed_new_contacts": 5,
+          "matches_needed_same_contacts": null,
+          "connectivity_capped": false,
+          "assumed_match": {
+            "match_type": "league",
+            "best_of": 3,
+            "games_played": 3,
+            "game_target": 11,
+            "effective_weight": 1.116,
+            "played_on": "2027-01-02"
+          },
+          "engine_version": "1.2.0"
+        },
+        "provisional": true,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": false,
+        "updated_at": "2027-01-02T18:54:39.820Z",
+        "matches_played": null,
+        "last_played": null,
+        "percentile": 70,
+        "planted_new_field": "planted-new-value"
+      },
+      "planted_new_format": {
+        "rating": 5.0,
+        "reliability": 50.0,
+        "reliability_level": "building",
+        "reliability_path": {
+          "target": 60.0,
+          "verified_matches_needed": 2,
+          "matches_needed_new_contacts": 5,
+          "matches_needed_same_contacts": null,
+          "connectivity_capped": false,
+          "assumed_match": {
+            "match_type": "league",
+            "best_of": 3,
+            "games_played": 3,
+            "game_target": 11,
+            "effective_weight": 1.116,
+            "played_on": "2027-01-02"
+          },
+          "engine_version": "1.2.0"
+        },
+        "provisional": true,
+        "established": false,
+        "spec_version": "pilot-1",
+        "demonstration": true,
+        "official": false,
+        "updated_at": "2027-01-02T18:54:39.820Z",
+        "matches_played": 14,
+        "last_played": "2026-12-17",
+        "percentile": 99,
+        "planted_new_field": "planted-new-value"
+      }
+    },
+    "planted_new_field": "planted-new-value"
+  }
+}

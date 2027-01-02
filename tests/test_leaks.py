@@ -85,6 +85,10 @@ def call_everything(mode: str, url: str, version: str) -> None:
             ("reads", {"text": "planted-input"}),
             ("reads_badly", {}),
             ("planted-tool", {"text": "planted-input"}),
+            ("get_player", {"code": "P-7K3M-QX9H"}),
+            ("get_player", {"code": "planted-code"}),
+            ("get_player", {"code": "P-7K3M-QX9H", "planted-key": "planted-more"}),
+            ("search_players", {"q": "planted-search", "region": "planted-region"}),
         ):
             call = tool_call(version, name, arguments)
             call["headers"]["authorization"] = "Bearer planted-player-token"
@@ -160,13 +164,17 @@ def test_nothing_planted_is_written(version: str, tmp_path: Path) -> None:
         ("reads", "forbidden"),
         ("reads_badly", "tool_error"),
         ("unknown", "tool_error"),
+        ("get_player", "ok"),
+        ("get_player", "tool_error"),
+        ("get_player", "tool_error"),
+        ("search_players", "tool_error"),
         ("echo", "held"),
     ]
     [counts] = [line["counts"] for line in lines if "counts" in line]
     assert counts == {
-        "sent": 17,
-        # Seven tool calls, and the four unusual requests after them.
-        "granted": 11,
+        "sent": 21,
+        # Eleven tool calls, and the four unusual requests after them.
+        "granted": 15,
         "refused": 1,
         "held": 1,
         "throttled": 1,
@@ -175,7 +183,7 @@ def test_nothing_planted_is_written(version: str, tmp_path: Path) -> None:
         "limited": 0,
         "malformed": 2,
     }
-    [crash, other] = [line for line in lines if "exceptions" in line]
+    [crash, other, misfit] = [line for line in lines if "exceptions" in line]
     assert {item["type"] for item in crash["exceptions"]} >= {
         "ExceptionGroup",
         "KeyError",
@@ -184,12 +192,18 @@ def test_nothing_planted_is_written(version: str, tmp_path: Path) -> None:
     }
 
     assert {item["type"] for item in other["exceptions"]} >= {"RuntimeError"}
+    # An answer without one of its fields is an error that somebody has to see.
+    assert {item["type"] for item in misfit["exceptions"]} >= {
+        "pydantic_core._pydantic_core.ValidationError"
+    }
+    assert misfit["level"] == "ERROR"
 
     # The crashes are in Sentry, as their classes, with the same request ids. So
     # are the counts, because an exchange was broken.
-    first, second, last = events(found.envelopes)
+    first, second, third, last = events(found.envelopes)
     assert first["tags"] == {"request_id": crash["request_id"]}
     assert second["tags"] == {"request_id": other["request_id"]}
+    assert third["tags"] == {"request_id": misfit["request_id"]}
     assert first["logger"].startswith("mcp.")
     assert last["logger"] == "open_mcp"
     assert "tags" not in last
@@ -220,5 +234,8 @@ def test_the_defaults_do_write_what_is_planted(version: str, tmp_path: Path) -> 
         "planted-session",
         "planted-header",
         "planted-version",
+        "planted-search",
+        "planted-region",
+        "planted-misfit",
     }
     assert found.planted() >= expected
