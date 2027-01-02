@@ -5,6 +5,7 @@ stdout, stderr, and Sentry envelopes. The same calls go to a server that uses
 the libraries' defaults, which shows that the test can fail.
 """
 
+import base64
 import json
 import os
 import re
@@ -24,6 +25,9 @@ from tests.serving import VERSIONS, body, headers, tool_call
 
 ROOT = Path(__file__).resolve().parent.parent
 
+
+# How the server's secret looks when it goes to OPEN.
+PAIR = base64.b64encode(b"open-mcp:planted-secret").decode()
 
 # What the sign-in answers to each, in the mode `ours`.
 TOKENS = {
@@ -48,9 +52,9 @@ class Written:
 
     def planted(self) -> set[str]:
         sent = self.envelopes.read_bytes().decode() if self.envelopes.exists() else ""
-        return set(
-            re.findall(r"planted-[a-z-]*[a-z]", self.stdout + self.stderr + sent)
-        )
+        text = self.stdout + self.stderr + sent
+        found = set(re.findall(r"planted-[a-z-]*[a-z]", text))
+        return found | {PAIR} if PAIR in text else found
 
 
 def free_port() -> int:
@@ -195,6 +199,7 @@ def test_nothing_planted_is_written(version: str, tmp_path: Path) -> None:
 def test_the_defaults_do_write_what_is_planted(version: str, tmp_path: Path) -> None:
     found = written("defaults", version, tmp_path)
     expected = {
+        PAIR,
         "planted-input",
         "planted-output",
         "planted-tool-error",

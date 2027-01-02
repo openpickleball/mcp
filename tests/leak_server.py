@@ -23,6 +23,7 @@ from sentry_sdk.integrations.logging import LoggingIntegration
 from open_mcp.__main__ import serve
 from open_mcp.api import ApiClient, acting_with
 from open_mcp.app import build_app
+from open_mcp.exchange import CLIENT_ID
 from open_mcp.logs import configure_logging
 from open_mcp.monitoring import init_sentry
 from open_mcp.server import build_server
@@ -58,12 +59,21 @@ async def crashes(text: str, ctx: Context) -> str:
         raise ExceptionGroup("planted-crash", members) from error
 
 
+def exchange_pair() -> httpx2.BasicAuth:
+    return httpx2.BasicAuth(CLIENT_ID, EXCHANGE_SECRET)
+
+
 async def reads(text: str) -> list[TextContent]:
     """Read the API, which refuses with text of its own."""
     transport = RecordingTransport(recorded("forbidden"))
     if DEFAULTS:
         async with httpx2.AsyncClient(transport=transport) as plain:
             await plain.get("https://api.example.org/", params={"q": "planted-read"})
+        try:
+            async with httpx2.AsyncClient(transport=RaisesTheRequest()) as plain:
+                await plain.post("https://api.example.org/", auth=exchange_pair())
+        except RuntimeError:
+            logging.getLogger("library").exception("The exchange failed.")
     with acting_with(API_TOKEN) if DEFAULTS else nullcontext():
         async with ApiClient(Settings(), transport) as api:
             await api.get("/api/v1/players/search", query={"q": "planted-read"})
@@ -88,10 +98,19 @@ async def reads_badly() -> str:
 
 
 API_TOKEN = "planted-api-token-abcdef"
+EXCHANGE_SECRET = "planted-secret"
 
 
-def raises_everything(token: str) -> RuntimeError:
-    return RuntimeError(token, "planted-network")
+class LeakyOpen(OpenStub):
+    """Crashes for one token, with the secret and that token in the exception."""
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        answer = await super().handle_async_request(request)
+        if self.tokens[-1] == "planted-token-of-crash-player":
+            raise RuntimeError(
+                request.headers["authorization"], request.content, "planted-network"
+            )
+        return answer
 
 
 # Each way an exchange can end, for a token of its own.
@@ -110,9 +129,6 @@ OPEN: dict[str, Callable[[], Answer]] = {
         401, "planted-reason", "planted-answer"
     ),
     "planted-token-of-down-player": lambda: httpx2.ConnectError("planted-network"),
-    "planted-token-of-crash-player": lambda: raises_everything(
-        "planted-token-of-crash-player"
-    ),
 }
 
 
@@ -141,10 +157,10 @@ def main() -> None:
         app = MCPServer("leaks", tools=tools).streamable_http_app(stateless_http=True)
         uvicorn.run(app, port=port)
     else:
-        settings = Settings(port=port, sentry_dsn=DSN, exchange_secret="planted-secret")
+        settings = Settings(port=port, sentry_dsn=DSN, exchange_secret=EXCHANGE_SECRET)
         configure_logging()
         init_sentry(settings, transport)
-        serve(build_app(build_server(tools), settings, OpenStub(OPEN)), settings)
+        serve(build_app(build_server(tools), settings, LeakyOpen(OPEN)), settings)
 
 
 if __name__ == "__main__":
