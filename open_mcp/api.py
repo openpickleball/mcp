@@ -1,7 +1,8 @@
 """The only way this server reads OPEN: `GET` requests to `/api/v1/`.
 
-Each request carries the API token of the tool call it is part of. A tool never
-sees a token, so it cannot send a wrong one.
+Each request carries the API token of the tool call it is part of, so a tool
+need not touch a token. It could still reach this one, through its request. The
+player's own token is what it cannot reach: the sign-in takes that one out.
 
 A failure becomes an `ApiError` with fixed
 text that says what to do next. It never repeats what the caller or the API
