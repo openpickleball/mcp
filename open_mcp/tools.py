@@ -178,8 +178,9 @@ READS = (
             "text: their OPEN Codes and names. It helps when a player's code "
             "is not known. Players can choose not to be found, and several can "
             "have the same name. OPEN allows 30 searches a minute and 300 a "
-            "day, of which 100 with a region. All tools together have 30 "
-            f"requests a minute and 1,000 a day for each player. {_NAMES}"
+            "day, of which 100 with a region. After those 100, a search without "
+            "a region still works. All tools together have 30 requests a minute "
+            f"and 1,000 a day for each player. {_NAMES}"
         ),
         inputs=SearchInputs,
         answer=PlayersFound,

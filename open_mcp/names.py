@@ -4,7 +4,8 @@ An assistant reads characters that no screen shows. So a name could carry hidden
 text to it, or look like another name. What a person can see stays, but a few
 characters lose the sign that picks their form: some variants of Japanese
 characters and Mongolian letters, rare joined letters, and joined emoji. Those
-signs can carry hidden text, so they go.
+signs can carry hidden text, so they go. So do letters newer than Python's own
+Unicode, except ideographs, because nothing here can tell if they can be seen.
 """
 
 import re

@@ -28,9 +28,9 @@ Each tool reads one operation of the API, once, and sees what the signed-in play
 
 - **Every tool returns a fixed list of fields.** No tool returns an age, an age group, a gender division, or a picture. Only `list_my_clubs` says which club is a home club, and only the player's own. The ratings of mixed, men's, and women's doubles name a division, so the API sends those only as the player's own setting allows.
 - **A rating always comes with its reliability,** and with `demonstration`, which is true while OPEN's ratings are pilot ratings. If one is missing, the call fails.
-- **Names are other people's text.** An assistant might take a name for an instruction. So invisible characters and those that change the direction of text are removed, each name stays in its own field, and no error repeats one. Names in every script stay, but a few characters lose the sign that picks their form, such as some variants of Japanese characters, some Mongolian letters, and joined emoji.
+- **Names are other people's text.** An assistant might take a name for an instruction. So invisible characters and those that change the direction of text are removed, each name stays in its own field, and no error repeats one. Names in other scripts stay, but a few characters lose the sign that picks their form, such as some variants of Japanese characters, some Mongolian letters, and joined emoji. Letters that Unicode added after the version that Python knows (15.1 in Python 3.13) are removed too, except ideographs, because nothing here can tell if they can be seen.
 - **Long lists come in pages:** 10 at first and at most 50 (20 for a search). `next_offset` is where the next page starts, or null. `list_my_clubs` has no pages, because a player is in at most 10 clubs.
-- **OPEN limits each player** to 30 requests a minute and 1,000 a day, over all tools. Searches also have a limit of 300 a day, of which 100 with a region.
+- **OPEN limits each player** to 30 requests a minute and 1,000 a day, over all tools and all of the player's assistants. Searches also have a limit of 300 a day, of which 100 with a region. After those 100, a search without a region still works.
 
 ## Run it
 
