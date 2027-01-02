@@ -22,6 +22,7 @@ ROOT = Path(__file__).resolve().parent.parent
 
 
 def start(*code: str, **variables: str) -> subprocess.Popen[str]:
+    variables = {"OPEN_EXCHANGE_SECRET": "s" * 43} | variables
     return subprocess.Popen(
         [sys.executable, *(code or ("-m", "open_mcp"))],
         cwd=ROOT,
@@ -68,6 +69,16 @@ def test_a_bad_setting_stops_it_with_a_plain_message() -> None:
     assert server.returncode == 1
     assert stdout == ""
     assert stderr == "PORT must be a whole number from 1 to 65535.\n"
+
+
+def test_it_does_not_start_without_the_exchange_secret() -> None:
+    server = start(OPEN_EXCHANGE_SECRET="")
+    stdout, stderr = server.communicate(timeout=20)
+    assert server.returncode == 1
+    assert stdout == ""
+    assert stderr == (
+        "OPEN_EXCHANGE_SECRET must be set to the 43 characters that OPEN made.\n"
+    )
 
 
 def test_a_port_in_use_is_an_error() -> None:

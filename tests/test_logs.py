@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from open_mcp.logs import JsonFormatter, log_event, request_id
+from open_mcp.logs import ExchangeCounts, JsonFormatter, log_event, request_id
 
 PLANTED = "planted-text"
 
@@ -61,6 +61,49 @@ def test_an_event_of_this_package(capture: Capture) -> None:
         "duration_ms": 12,
         "request_id": rid,
     }
+
+
+def test_the_counts_are_one_line_and_start_again(capture: Capture) -> None:
+    counts = ExchangeCounts()
+    counts.sent += 3
+    counts.granted += 2
+    counts.refused += 1
+    counts.write()
+    line = capture.only()
+    assert (line["level"], line["event"]) == ("INFO", "exchange_counts")
+    assert line["counts"] == {
+        "sent": 3,
+        "granted": 2,
+        "refused": 1,
+        "held": 0,
+        "throttled": 0,
+        "failed": 0,
+        "broken": 0,
+        "limited": 0,
+        "malformed": 0,
+    }
+    counts.write()
+    assert len(capture.lines) == 1
+    assert counts == ExchangeCounts()
+
+
+def test_a_broken_exchange_is_an_error(capture: Capture) -> None:
+    counts = ExchangeCounts()
+    counts.sent = counts.broken = 1
+    counts.write()
+    assert capture.only()["level"] == "ERROR"
+
+
+def test_the_counts_of_a_library_are_not_written(capture: Capture) -> None:
+    logging.getLogger("library").warning("x", extra={"counts": {"sent": PLANTED}})
+    assert PLANTED not in capture.lines[0]
+
+
+def test_counts_that_are_no_numbers_are_not_written(capture: Capture) -> None:
+    counts = ExchangeCounts()
+    counts.sent = PLANTED  # type: ignore[assignment]  # what a mistake would do
+    counts.write()
+    assert PLANTED not in capture.lines[0]
 
 
 def test_a_message_of_this_package_is_not_written(capture: Capture) -> None:

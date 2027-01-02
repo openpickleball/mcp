@@ -9,6 +9,9 @@ from open_mcp import VERSION
 from open_mcp.settings import Settings, SettingsError
 
 ROOT = Path(__file__).resolve().parent.parent
+SECRET = "s" * 43
+# The one variable without a default.
+NEEDED = {"OPEN_EXCHANGE_SECRET": SECRET}
 
 
 def test_the_version_matches_pyproject() -> None:
@@ -17,8 +20,8 @@ def test_the_version_matches_pyproject() -> None:
 
 
 def test_the_defaults() -> None:
-    settings = Settings.from_env({})
-    assert settings == Settings()
+    settings = Settings.from_env(NEEDED)
+    assert settings == Settings(exchange_secret=SECRET)
     assert settings.api_origin == "http://localhost:8000"
     assert (settings.host, settings.port) == ("127.0.0.1", 8080)
     assert settings.allowed_hosts == ("localhost:*", "127.0.0.1:*", "[::1]:*")
@@ -29,6 +32,9 @@ def test_the_defaults() -> None:
     assert settings.api_connect_timeout == 3
     assert settings.api_read_timeout == 10
     assert settings.api_total_timeout == 15
+    assert settings.client_ip_header == ""
+    assert settings.failed_tokens_per_minute == 60
+    assert settings.max_requests_per_token == 8
     assert settings.sentry_dsn == ""
 
 
@@ -46,6 +52,10 @@ def test_every_variable_is_read() -> None:
             "API_CONNECT_TIMEOUT_SECONDS": "1",
             "API_READ_TIMEOUT_SECONDS": "2",
             "API_TOTAL_TIMEOUT_SECONDS": "3",
+            "OPEN_EXCHANGE_SECRET": f" {SECRET} ",
+            "CLIENT_IP_HEADER": "DO-Connecting-IP",
+            "FAILED_TOKENS_PER_MINUTE": "4",
+            "MAX_REQUESTS_PER_TOKEN": "5",
             "SENTRY_DSN": "https://key@sentry.example.org/1",
             "SENTRY_ENVIRONMENT": "production",
             "SENTRY_RELEASE": "abc123",
@@ -63,6 +73,10 @@ def test_every_variable_is_read() -> None:
         api_connect_timeout=1,
         api_read_timeout=2,
         api_total_timeout=3,
+        exchange_secret=SECRET,
+        client_ip_header="do-connecting-ip",
+        failed_tokens_per_minute=4,
+        max_requests_per_token=5,
         sentry_dsn="https://key@sentry.example.org/1",
         sentry_environment="production",
         sentry_release="abc123",
@@ -70,8 +84,22 @@ def test_every_variable_is_read() -> None:
 
 
 def test_an_empty_variable_means_the_default() -> None:
-    names = ("OPEN_API_BASE_URL", "HOST", "PORT", "MCP_ALLOWED_HOSTS", "SENTRY_DSN")
-    assert Settings.from_env(dict.fromkeys(names, " ")) == Settings()
+    names = (
+        "OPEN_API_BASE_URL",
+        "HOST",
+        "PORT",
+        "MCP_ALLOWED_HOSTS",
+        "CLIENT_IP_HEADER",
+        "SENTRY_DSN",
+    )
+    found = Settings.from_env(NEEDED | dict.fromkeys(names, " "))
+    assert found == Settings(exchange_secret=SECRET)
+
+
+@pytest.mark.parametrize("environ", [{}, {"OPEN_EXCHANGE_SECRET": " "}])
+def test_the_exchange_secret_has_no_default(environ: dict[str, str]) -> None:
+    with pytest.raises(SettingsError, match="OPEN_EXCHANGE_SECRET"):
+        Settings.from_env(environ)
 
 
 @pytest.mark.parametrize(
@@ -85,7 +113,9 @@ def test_an_empty_variable_means_the_default() -> None:
     ],
 )
 def test_an_origin_that_is_accepted(origin: str) -> None:
-    assert Settings.from_env({"OPEN_API_BASE_URL": origin}).api_origin == origin
+    assert (
+        Settings.from_env(NEEDED | {"OPEN_API_BASE_URL": origin}).api_origin == origin
+    )
 
 
 PLANTED = "planted-secret"
@@ -135,6 +165,18 @@ PLANTED = "planted-secret"
         ("MCP_ALLOWED_ORIGINS", "null"),
         ("MCP_ALLOWED_ORIGINS", "https://*"),
         ("MCP_ALLOWED_ORIGINS", "https://app.example.org/"),
+        ("OPEN_EXCHANGE_SECRET", PLANTED),
+        ("OPEN_EXCHANGE_SECRET", PLANTED + "s" * 28),
+        ("OPEN_EXCHANGE_SECRET", PLANTED + "s" * 30),
+        ("OPEN_EXCHANGE_SECRET", PLANTED + "s" * 28 + "+"),
+        ("OPEN_EXCHANGE_SECRET", PLANTED + "s" * 28 + "\u00e9"),
+        ("CLIENT_IP_HEADER", "X-Forwarded-For"),
+        ("CLIENT_IP_HEADER", "forwarded"),
+        ("CLIENT_IP_HEADER", f"{PLANTED}:"),
+        ("CLIENT_IP_HEADER", f"{PLANTED},other"),
+        ("CLIENT_IP_HEADER", "-ip"),
+        ("FAILED_TOKENS_PER_MINUTE", "0"),
+        ("MAX_REQUESTS_PER_TOKEN", "0"),
         ("SENTRY_DSN", PLANTED),
         ("SENTRY_DSN", f"https://{PLANTED}.example.org/1"),
         ("SENTRY_DSN", f"https://key@sentry.example.org:{PLANTED}/1"),
@@ -143,7 +185,7 @@ PLANTED = "planted-secret"
 )
 def test_a_bad_value_is_named_and_never_repeated(name: str, value: str) -> None:
     with pytest.raises(SettingsError) as caught:
-        Settings.from_env({name: value})
+        Settings.from_env(NEEDED | {name: value})
     assert name in str(caught.value)
     chain: BaseException | None = caught.value
     while chain is not None:
@@ -151,5 +193,6 @@ def test_a_bad_value_is_named_and_never_repeated(name: str, value: str) -> None:
         chain = chain.__cause__ or chain.__context__
 
 
-def test_the_dsn_is_not_in_the_repr() -> None:
-    assert PLANTED not in repr(Settings(sentry_dsn=PLANTED))
+def test_no_secret_is_in_the_repr() -> None:
+    settings = Settings(sentry_dsn=PLANTED, exchange_secret=PLANTED)
+    assert PLANTED not in repr(settings)
