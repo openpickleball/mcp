@@ -49,8 +49,8 @@ def source(scope: Scope, header: str) -> str:
         return str(address)
     if address.ipv4_mapped is not None:
         return str(address.ipv4_mapped)
-    # One client usually has a whole /64, so it could change its address freely.
-    return str(IPv6Network((int(address), 64), strict=False))
+    # One client can have a whole /48, so it could change its network freely.
+    return str(IPv6Network((int(address), 48), strict=False))
 
 
 class FailedTokens:

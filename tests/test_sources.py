@@ -78,8 +78,8 @@ def test_an_address_has_one_source_however_it_is_written() -> None:
         return source(scope(text), HEADER)
 
     assert found("::ffff:203.0.113.7") == "203.0.113.7"
-    assert found("2001:db8:0:1::1") == found("2001:DB8:0:1:ffff::2")
-    assert found("2001:db8:0:1::1") != found("2001:db8:0:2::1")
+    assert found("2001:db8:1:1::1") == found("2001:DB8:1:ffff::2")
+    assert found("2001:db8:1:1::1") != found("2001:db8:2:1::1")
     assert found("fe80::1%planted") == found("fe80::1")
 
 
