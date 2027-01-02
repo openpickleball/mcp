@@ -1,7 +1,10 @@
 """Text that other people typed, such as names, without what nobody can see.
 
 An assistant reads characters that no screen shows. So a name could carry hidden
-text to it, or look like another name. What a person can see stays as it is.
+text to it, or look like another name. What a person can see stays, but a few
+characters lose the sign that picks their form: some variants of Japanese
+characters and Mongolian letters, rare joined letters, and joined emoji. Those
+signs can carry hidden text, so they go.
 """
 
 import re

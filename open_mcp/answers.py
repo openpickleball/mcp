@@ -121,7 +121,7 @@ class RatingChange(RatingValues):
         description="The OPEN Code of the match behind a live update. Null for other changes, or when it is not shown to the signed-in player."
     )
     delta: float | None = Field(
-        description="How much a live update changed the rating. Null for other changes."
+        description="How much a live update changed the rating. Null when no change can be shown: for replay and removed, or when OPEN's way of calculating changed in between. Null does not mean that the rating stayed the same."
     )
 
 

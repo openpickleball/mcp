@@ -161,8 +161,8 @@ READS = (
         title="Get my OPEN Code",
         description=(
             "The signed-in player's own OPEN Code, and the address of their "
-            "public profile page. Other tools take this code, for questions "
-            'about "me" or "my".'
+            "public profile page. The tools about one player take this code, for "
+            'questions about "me" or "my".'
         ),
         inputs=NoInputs,
         answer=MyCode,
@@ -178,7 +178,8 @@ READS = (
             "text: their OPEN Codes and names. It helps when a player's code "
             "is not known. Players can choose not to be found, and several can "
             "have the same name. OPEN allows 30 searches a minute and 300 a "
-            f"day, of which 100 with a region. {_NAMES}"
+            "day, of which 100 with a region. All tools together have 30 "
+            f"requests a minute and 1,000 a day for each player. {_NAMES}"
         ),
         inputs=SearchInputs,
         answer=PlayersFound,
