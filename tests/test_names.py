@@ -28,6 +28,9 @@ IGNORABLE = [
 ]
 # Characters with ink in no font: braille, music, hieroglyphs, and Khitan.
 BLANK = [0x2800, 0x1D159, 0x13441, 0x13442, 0x16FE4]
+# Unicode keeps these planes for ideographs, and adds some nearly every year, so
+# Python may not know the newest. The last two of a plane are never characters.
+IDEOGRAPHS = {*range(0x20000, 0x2FFFE), *range(0x30000, 0x3FFFE)}
 
 
 def test_every_character_is_kept_dropped_or_a_space() -> None:
@@ -37,6 +40,8 @@ def test_every_character_is_kept_dropped_or_a_space() -> None:
         character = chr(number)
         if character.isspace():
             expected = "a b"
+        elif number in IDEOGRAPHS:
+            expected = f"a{character}b"
         elif number in dropped or unicodedata.category(character)[0] == "C":
             expected = "ab"
         else:
@@ -62,6 +67,7 @@ NAMES = {
     "Hebrew with points": "\u05e9\u05b8\u05c1\u05e8\u05b8\u05d4",
     "Arabic with marks": "\u0645\u064f\u062d\u064e\u0645\u0651\u064e\u062f",
     "Chinese": "\u738b\u5c0f\u660e",
+    "Chinese, newer than Python's Unicode": "\U000323b0\u5c0f",
     "Japanese": "\u4f50\u3005\u6728 \u30b8\u30e7\u30fc\u30f3",
     "Korean": "\uae40\ubbfc\uc900",
     "Korean in separate letters": "\u1100\u1175\u11b7",
