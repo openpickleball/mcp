@@ -660,6 +660,17 @@ async def test_every_tool_is_described_by_facts() -> None:
         assert ("pilot ratings that are not final" in whole) == rated
 
 
+async def test_a_list_says_what_it_leaves_out() -> None:
+    """Else a full page of a search looks like everybody."""
+    tools = await listed()
+    found = tools["search_players"].output_schema
+    changes = tools["list_player_rating_history"].output_schema
+    assert found is not None
+    assert changes is not None
+    assert "more players can match" in found["properties"]["has_more"]["description"]
+    assert "not counted" in changes["properties"]["count"]["description"]
+
+
 # Two players at once
 
 

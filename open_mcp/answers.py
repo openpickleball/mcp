@@ -34,7 +34,7 @@ class Answer(BaseModel):
 class Page(Answer):
     # The one field that is this server's own. `run` in tools.py fills it in.
     next_offset: int | None = Field(
-        description="The offset of the next page. Null when there is no more."
+        description="The offset of the next page. Null when there is no next page."
     )
 
 
@@ -51,7 +51,7 @@ class NamedPlayer(Answer):
 class PlayersFound(Page):
     items: list[NamedPlayer]
     has_more: bool | None = Field(
-        description="Whether more players follow. Null for a search without a region, which has one page only."
+        description="Whether more players follow, within the 200 that a search reaches. Null for a search without a region, which has one page only, and more players can match."
     )
 
 
@@ -127,7 +127,9 @@ class RatingChange(RatingValues):
 
 class RatingHistory(Page):
     items: list[RatingChange]
-    count: int = Field(description="How many changes there are on all pages.")
+    count: int = Field(
+        description="How many changes there are on all pages. Changes in a format that is not shown to the signed-in player are left out and not counted."
+    )
 
 
 class Participant(Answer):
