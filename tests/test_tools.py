@@ -325,6 +325,29 @@ async def test_a_rating_without_its_reliability_or_label_fails(
 
 
 @pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("rating", "3.1"),
+        ("rating", True),
+        ("reliability", "25.9"),
+        ("reliability_level", 1),
+        ("demonstration", "true"),
+        ("demonstration", 1),
+        ("official", "false"),
+        ("spec_version", 1),
+    ],
+)
+@pytest.mark.parametrize("name", ["get_player_ratings", "list_player_rating_history"])
+async def test_a_rating_value_of_another_type_is_not_converted(
+    name: str, field: str, value: Any
+) -> None:
+    body = recording(name)
+    rating = body["items"][1] if "items" in body else body["ratings"]["doubles"]
+    rating[field] = value
+    assert await error(answering(body), name) == f"Error executing tool {name}"
+
+
+@pytest.mark.parametrize(
     "body",
     [
         None,
