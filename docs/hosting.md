@@ -215,7 +215,7 @@ The container has 512 MiB and one shared processor. Measured on 2027-01-02 with 
 | Calls with the largest page: 50 doubles matches of five games, 627 kB from OPEN | 3,000 | 32 | 88 | 97 MiB |
 | Every tool, the list of tools, and tokens that fail, mixed, and more at once than the 32 slots | 3,000 | 100 | 278 | 97 MiB |
 
-The memory is the highest since the start, cached files included. So the server fits, with about 415 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered, with no tool error. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The rates are only a guide: this machine has a faster processor than the container, and it was busy with other work. Earlier the same day, they were more than half as high again.
+The memory is the highest since the start, cached files included. So the server fits, with about 415 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered, with no tool error. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The rates are only a guide: this machine has a faster processor than the container, and it was busy with other work. Earlier the same day, the first two were more than half as high again.
 
 Measure again after a change that can need more, such as a tool with larger pages:
 
