@@ -44,7 +44,7 @@ OPEN is the only one that can tell who a token is for, what it may do, and if it
 | The token is good | The answer |
 | The token is bad: it expired, was removed, or is for something else | 401 with a `WWW-Authenticate` header, which makes the client sign in again |
 | The token is good, but the player must do something at OPEN first | The list of tools. Each tool call is an error that says what to do |
-| Too many requests | 429 with `Retry-After` |
+| Too many requests | 429 with `Retry-After`. Only if OPEN has taken this server's secret: OPEN also limits whoever calls without it, and then the client gets the 503 below |
 | Nothing, or something that makes no sense | 503 with `Retry-After`. Never a 401, so an outage signs nobody out |
 
 The address of the server (`https://mcp.openpb.org/mcp`), the place to sign in (`https://app.openpb.org`), and the one scope (`players:read`) are constants in `open_mcp/sign_in.py`. OPEN compares a token with the same address, so a setting could only be wrong. A client finds them at `/.well-known/oauth-protected-resource/mcp`.
@@ -53,9 +53,10 @@ The address of the server (`https://mcp.openpb.org/mcp`), the place to sign in (
 
 OPEN does not limit tokens that fail, because one shared limit would let a stranger lock every player out. So this server limits them, by the address that they came from.
 
-- After `FAILED_TOKENS_PER_MINUTE` failures, a new token from that address gets a 429 until the limit refills, a little each second. An IPv6 address counts by its /64.
-- A token that worked in the last hour passes that limit. Many players share the addresses of their assistant's provider, so a stranger there cannot stop them. The server remembers only a keyed hash of the token, in memory, and still asks OPEN each time.
-- **What is left:** a player whose token is new, such as after a refresh, waits while somebody else at the same address is over the limit. That is a 429, never a sign-out.
+- After `FAILED_TOKENS_PER_MINUTE` failures, that address is slowed down and never shut out: the server asks OPEN about at most 2 of its new tokens at once. One more gets a 429, and the client tries again after a second. The limit refills a little each second. An IPv6 address counts by its /48.
+- New tokens from all addresses together get at most half of the `MAX_CONCURRENT_REQUESTS`, so the other half is left for players who are signed in.
+- A token that worked in the last hour is not new, and skips both. The server remembers only a keyed hash of the token, in memory, and still asks OPEN each time.
+- **What is left:** while somebody floods the server from the same address, a player whose token is new, such as after a refresh, may have to try a few times. A flood from many addresses can do the same to every new token. That is a 429, never a sign-out.
 - A token of the wrong shape gets a 401, and OPEN is not asked.
 - One token can have `MAX_REQUESTS_PER_TOKEN` requests at once, so one player cannot use every slot.
 
@@ -70,14 +71,14 @@ All settings are environment variables. `.env.example` lists them.
 | `MCP_ALLOWED_HOSTS` | `localhost:*,127.0.0.1:*,[::1]:*` | `Host` values to accept. `example.org` accepts no port, and `example.org:*` accepts any port but needs one |
 | `MCP_ALLOWED_ORIGINS` | empty | Web pages that may call the server. Empty refuses every web page |
 | `MAX_REQUEST_BYTES` | `65536` | A larger request gets a 413 |
-| `MAX_CONCURRENT_REQUESTS` | `32` | One more gets a 503 at once |
-| `REQUEST_TIMEOUT_SECONDS` | `30` | The time for a whole request. After it the tool stops, and the request gets a 504 or its stream ends |
+| `MAX_CONCURRENT_REQUESTS` | `32` | One more gets a 503 at once. New tokens get at most half of them |
+| `REQUEST_TIMEOUT_SECONDS` | `30` | The time for a whole request. Its body must arrive within 3 seconds after the sign-in, or it gets a 408. After it the tool stops, and the request gets a 504 or its stream ends |
 | `API_CONNECT_TIMEOUT_SECONDS` | `3` | The time to connect to the API |
 | `API_READ_TIMEOUT_SECONDS` | `10` | The time to wait for the next part of an answer |
 | `API_TOTAL_TIMEOUT_SECONDS` | `15` | The time for a whole API call |
 | `OPEN_EXCHANGE_SECRET` | none | Required. The 43 characters that prove to OPEN that this is its server |
 | `CLIENT_IP_HEADER` | empty | The header that holds the client's address, such as `do-connecting-ip`. Name only one that the proxy always sets itself, or anyone can avoid the limit. Empty uses the connection's address, which behind a proxy is the proxy's |
-| `FAILED_TOKENS_PER_MINUTE` | `60` | How many tokens from one address may fail each minute |
+| `FAILED_TOKENS_PER_MINUTE` | `60` | How many tokens from one address may fail each minute before it is slowed down |
 | `MAX_REQUESTS_PER_TOKEN` | `8` | One more at once gets a 429 |
 | `SENTRY_DSN` | empty | Error reports start only with a DSN |
 | `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | empty | Labels for the error reports |
@@ -102,7 +103,7 @@ The server writes one JSON object on each line of its standard output. Its own l
 | `granted`, `refused`, `held`, `throttled` | What OPEN said, as in the table above |
 | `failed` | OPEN was down or too slow |
 | `broken` | OPEN did not take this server's secret, or an answer made no sense. The line is then an `ERROR`, because somebody has to repair it |
-| `limited` | Not sent: the address was over the limit |
+| `limited` | Not sent: too many new tokens at once, from one address over its limit or from all together |
 | `malformed` | Not sent: the token had the wrong shape |
 
 ## Contribute

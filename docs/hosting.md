@@ -48,15 +48,35 @@ Check: `python manage.py mcp_server_secret status` shows one current secret.
 
 ### 4. Make the app
 
-Copy `.do/app.yaml` to a private file outside this repository. In the copy, set the digest from step 1, and add a `value` to `OPEN_EXCHANGE_SECRET` and to `SENTRY_DSN`. Leave `SENTRY_DSN` out if there is no Sentry project yet. Create the app in the new team from that file, then delete the file. App Platform encrypts both values.
+1. In the new team, make a custom token with `app:create` and `app:read`, and the shortest end date there is. It is only for this step.
+2. Copy the app's description to a file that only you can read: `install -m 600 .do/app.yaml ~/open-mcp-app.yaml`. In the copy, set the digest from step 1, and add a `value` to `OPEN_EXCHANGE_SECRET` and to `SENTRY_DSN`. Leave `SENTRY_DSN` out if there is no Sentry project yet.
+3. Give the token to this terminal. Paste it when the first command waits. It shows nothing, and the token does not reach the shell's history:
 
-Check: the app is live with one container of the size `apps-s-1vcpu-0.5gb`, and both values show as encrypted. `https://<the app's own address>/health` answers `{"status": "ok"}`.
+```bash
+read -rs DIGITALOCEAN_ACCESS_TOKEN; export DIGITALOCEAN_ACCESS_TOKEN
+doctl apps list --format ID,Spec.Name
+```
+
+4. **The list must be empty.** If it shows any app, the token is for the wrong team: stop. Else create the app, and then delete the file:
+
+```bash
+doctl apps create --spec ~/open-mcp-app.yaml --wait --format ID,DefaultIngress
+rm ~/open-mcp-app.yaml; unset DIGITALOCEAN_ACCESS_TOKEN
+```
+
+App Platform encrypts both values.
+
+Check all of these:
+
+- The app is live with one container of the size `apps-s-1vcpu-0.5gb`, and both values show as encrypted.
+- `https://<the app's own address>/health` answers `{"status":"ok"}`.
+- The file is gone, and **the token is deleted** in the team's settings. It could create apps that cost money.
 
 ### 5. Point the domain at it
 
-At the DNS host of `openpb.org`, add a `CNAME` record from `mcp` to the app's own address.
+At the DNS host of `openpb.org`, add a `CNAME` record from `mcp` to the app's own address. Make it a plain record ("DNS only" at Cloudflare). **Never turn on the DNS host's own proxy for it.** With that proxy, every player seems to come from the proxy's address, and the limit on failed tokens counts them all as one.
 
-Check. The first answers `{"status":"ok"}`. The second answers 401, with a `www-authenticate` line that names the metadata:
+Check. `dig +short mcp.openpb.org` shows the app's own address, which ends in `ondigitalocean.app`. Of the next two, the first answers `{"status":"ok"}`. The second answers 401, with a `www-authenticate` line that names the metadata:
 
 ```bash
 curl https://mcp.openpb.org/health
@@ -65,22 +85,36 @@ curl --include --request POST https://mcp.openpb.org/mcp
 
 ### 6. Check the client's address
 
-The limit on failed tokens counts by the header `do-connecting-ip`. It works only if App Platform replaces one that a client sends. This sends 200 made-up tokens, each with another forged address:
+The limit on failed tokens counts by the header `do-connecting-ip`. Two things must be true: App Platform replaces one that a client sends, and it puts the client's real address there. Each half below checks one of them. Both use made-up tokens only.
+
+**This can set off the backend's alert "The MCP server's exchange fails far more often than usual".** Tell the other maintainers first.
+
+**First half: a forged address does not count.** This sends 400 tokens, each with another forged address:
 
 ```bash
-seq 200 | xargs -P 10 -I{} sh -c 'curl --silent --output /dev/null --write-out "%{http_code}\n" --request POST --header "Authorization: Bearer $(printf %030d {})" --header "do-connecting-ip: 203.0.113.{}" https://mcp.openpb.org/mcp' | sort | uniq -c
+seq 400 | xargs -P 15 -I{} sh -c 'curl --silent --output /dev/null --write-out "%{http_code}\n" --request POST --header "Authorization: Bearer $(printf %030d {})" --header "do-connecting-ip: 2001:db8:{}::1" https://mcp.openpb.org/mcp' | sort | uniq -c
 ```
 
-Check: 60 to 80 answers are 401, and **the rest are 429**. If all are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
+Check: most answers are 401, and **some are 429**. How many depends on how fast OPEN answers. On one machine it was 52 of 400 when OPEN took 0.02 seconds, and 202 of 400 when it took 0.1. If all 400 are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
+
+**Second half: two networks are counted apart.** The first half also passes when the header is missing and the whole world shares one limit. So use two computers on two networks, such as one at home and one on a phone's connection.
+
+1. On the first computer, run the command above again, with `seq 2000` in place of `seq 400`. It takes about a minute.
+2. Fifteen seconds later, while it still runs, run the command on the second computer, with `seq 50` and `-P 5`.
+
+Check: on the second computer **all 50 answers are 401**, and the first computer has some 429 at the end. If the second computer has any 429, both share one limit. Stop, and look at which header App Platform sets. On one machine, two networks that shared a limit got 9 to 37 answers of 429 out of 50, and two that did not got none.
+
+Any other answer, such as a 503, says nothing about this. Look at the server's log, and do the half again.
 
 ### 7. Make the token that deploys
 
 In the new team, make a custom token with only `app:read` and `app:update`. If DigitalOcean adds read scopes that these two need, keep them. Give it an end date, and write that date in a calendar. It can never create or delete an app.
 
-Check: it sees this one app, and no other. Type a space before the command, or use a shell that keeps no history:
+Check: it sees this one app, and no other. Paste the token when the first command waits. It shows nothing, and the token does not reach the shell's history:
 
 ```bash
-DIGITALOCEAN_ACCESS_TOKEN=<the token> doctl apps list --format ID,Spec.Name
+read -rs DIGITALOCEAN_ACCESS_TOKEN; export DIGITALOCEAN_ACCESS_TOKEN
+doctl apps list --format ID,Spec.Name; unset DIGITALOCEAN_ACCESS_TOKEN
 ```
 
 ### 8. Make the GitHub environment
@@ -111,24 +145,31 @@ Check: the run is green, and it waited for the reviewer.
 
 1. Open Actions, Deploy, "Run workflow", on the branch `main`. Give the full SHA of the commit.
 2. The job `check` makes sure that the commit is on `main`, that the environment waits for a person, and that CI on `main` built and signed the image for that commit.
-3. A reviewer looks at the commit and approves.
-4. The job `deploy` changes the digest in the live app, waits, and checks the health, the 401, and the metadata.
+3. A reviewer looks at the commit, which the run's name and its summary show, and approves.
+4. The job `deploy` changes the digest in the live app, waits, and checks the health, the 401, and the metadata. If the app's spec names that digest already, it deploys the same image again.
 
 It changes only the digest. It refuses an app with a second container, a larger one, or anything else in it, and a token that sees another app. To change something else, such as a setting, a maintainer changes it in App Platform by hand, and `.do/app.yaml` in the same way in a pull request.
 
-If the new container does not become healthy, App Platform keeps the old one, and the run fails.
+**A deploy that waits for approval holds up the next one.** If you need another one now, such as to go back, reject the one that waits first.
+
+If the new container does not become healthy, App Platform keeps the old one, and the run fails. The app's spec still names the bad image, though, so the next change of any kind would start it again. **Go back at once, before you change anything else**, a setting or the secret included.
 
 **Go back.** Run Deploy with the commit that worked before. Its image is still there.
 
 ## Change the secret
 
+**Did the secret leak? Cut it off first:** run `python manage.py mcp_server_secret revoke` in a console of the backend in production. `rotate` alone lets the old secret work for one more hour. After `revoke` nobody can use the server until it has a new secret from the steps below. The backend's runbook says what else to do.
+
 1. In a console of the backend in production, run `python manage.py mcp_server_secret rotate`.
-2. **Within one hour**, put the new secret in the app's `OPEN_EXCHANGE_SECRET`, as an encrypted value. App Platform then restarts the server. After that hour the old secret stops.
+2. **Within one hour**, put the new secret in the app's `OPEN_EXCHANGE_SECRET`, as an encrypted value. App Platform then starts a new container. After that hour the old secret stops.
 3. Do not run `rotate` again in that hour.
 
-Check: the server's log has an `exchange_counts` line with `granted` above 0, and none with the level `ERROR`.
+Check, in this order:
 
-A wrong secret signs nobody out. Every request gets a 503, and `broken` in the counts goes to Sentry.
+1. The server's log has a `server_started` line from **after** the change. Without it the old container still runs, and it looks fine only because its secret works for the rest of the hour.
+2. After that line, there is an `exchange_counts` line with `granted` above 0, and none with the level `ERROR`.
+
+A wrong secret signs nobody out. Every request gets a 503, and `broken` in the counts goes to Sentry, each minute until it is repaired.
 
 ## Cut it off
 
@@ -142,12 +183,12 @@ The container has 512 MiB and one shared processor. Measured on 2027-01-02 with 
 
 | Load | Requests | At once | A second | Memory at most |
 | --- | --- | --- | --- | --- |
-| Players who are new to the server | 12,000 | 32 | 850 | 69 MiB |
-| Tokens that fail, each from its own address | 12,000 | 32 | 1,297 | 71 MiB |
-| Tool calls with a large answer | 3,000 | 32 | 34 | 165 MiB |
-| All of these mixed, and more at once than the 32 slots | 3,000 | 100 | 60 | 165 MiB |
+| Players who are new to the server | 12,000 | 32 | 1,300 | 68 MiB |
+| Tokens that fail, each from its own address | 12,000 | 32 | 1,994 | 71 MiB |
+| Tool calls with a large answer | 3,000 | 32 | 61 | 158 MiB |
+| All of these mixed, and more at once than the 32 slots | 3,000 | 100 | 110 | 158 MiB |
 
-The memory is the highest since the start, cached files included. Another run reached 174 MiB. So the server fits, with about 340 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered. Requests that found no free slot got a 503 and tried again. The processor of this machine is faster than the container's, so the rates are only a guide.
+The memory is the highest since the start, cached files included. Another run reached 176 MiB. So the server fits, with about 330 MiB to spare. It never ran out of memory or restarted, and every request that got a slot was answered. Requests that found no free slot got a 503, new tokens beyond half of the slots got a 429, and both tried again. The processor of this machine is faster than the container's, so the rates are only a guide.
 
 The real tools can need more. Measure again when they are here:
 
