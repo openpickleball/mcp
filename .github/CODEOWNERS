@@ -6,9 +6,12 @@
 /open_mcp/exchange.py @openpickleball/maintainers
 /open_mcp/sources.py @openpickleball/maintainers
 
-# What may leave this server: requests to OPEN, logs, and error reports.
+# What may leave this server: requests to OPEN, answers, logs, and error reports.
 /open_mcp/transport.py @openpickleball/maintainers
 /open_mcp/api.py @openpickleball/maintainers
+/open_mcp/tools.py @openpickleball/maintainers
+/open_mcp/answers.py @openpickleball/maintainers
+/open_mcp/names.py @openpickleball/maintainers
 /open_mcp/logs.py @openpickleball/maintainers
 /open_mcp/monitoring.py @openpickleball/maintainers
 
