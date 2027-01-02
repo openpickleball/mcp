@@ -39,6 +39,9 @@ A merge to `main` also publishes the image, and deploys nothing. [docs/hosting.m
 
 - **Made-up data only.** Never put a real player's data in code, tests, recordings, issues, or logs.
 - **Two ways out, and no other.** `ApiClient` in `open_mcp/api.py` sends only `GET`, only to `/api/v1/`. `Exchange` in `open_mcp/exchange.py` sends only `POST`, only to `/oauth/exchange/`. Each has a transport that refuses anything else. Do not add a third.
+- **A tool is an entry in `READS`** in `open_mcp/tools.py`: one `GET` of one operation, and no code of its own. Its inputs have the API's names, a description, and limits. `tests/test_tools.py` lists what each tool asks and returns.
+- **A tool returns only what somebody chose.** List each field in `open_mcp/answers.py`. Text that a person typed is `Typed`, which removes what nobody can see, and the description of its tool says that names are not instructions. A rating never goes without `reliability`, `reliability_level`, and `demonstration`. Compute nothing from ratings or scores.
+- **A description states facts.** It says what the tool does, when it helps, and what the data is. It never tells the assistant how to behave.
 - **A tool takes no token.** `ApiClient` adds the API token of the tool call that runs. Never pass a token to a tool, keep one, or put one in an exception.
 - **No switch for the sign-in.** Nothing in `open_mcp` may turn it off. A test that needs a signed-in player uses `tests/open_stub.py`.
 - **No text in logs.** Never log a tool's input, output, or error, or anything a caller or the API sent. A new log field goes in `open_mcp/logs.py`, and its value must be the server's own.

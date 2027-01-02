@@ -1,8 +1,8 @@
 # OPEN MCP server
 
-A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for OPEN, the Open Pickleball Evaluation Network. It will let AI assistants read OPEN data through the public API.
+A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for OPEN, the Open Pickleball Evaluation Network. It lets AI assistants read OPEN data through the public API, as the player who signed in.
 
-This repository is being set up. Players can sign in through their assistant, but the server has no tools yet, and OPEN does not host it yet.
+This repository is being set up. The server has its first tools, and OPEN does not host it yet.
 
 ## What it does and does not do
 
@@ -11,6 +11,25 @@ This repository is being set up. Players can sign in through their assistant, bu
 - Its logs and error reports hold no input, no output, no token, and no client address. A log line names the tool, the result, and the time it took.
 - It serves protocol versions 2026-07-28 and 2025-11-25 over Streamable HTTP, at `/mcp`. The SDK also accepts older versions, which nothing here tests.
 - `GET /health` answers `{"status": "ok"}`. That and the sign-in's metadata are the only two things that need no token.
+
+## Tools
+
+Each tool reads one operation of the API, once, and sees what the signed-in player may see at OPEN. `open_mcp/tools.py` has their inputs, and `open_mcp/answers.py` has what they return.
+
+| Tool | What it returns |
+| --- | --- |
+| `get_my_code` | The signed-in player's OPEN Code, which the other tools take, and the address of their public profile page |
+| `search_players` | The codes and names of players with a word in their name that starts with the text. Players can choose not to be found |
+| `get_player` | A player's name, and their city and region unless the player hides them |
+| `get_player_ratings` | A player's current ratings by format, each with its reliability |
+| `list_player_rating_history` | Each change to a player's ratings, newest first |
+| `list_player_matches` | A player's matches, newest first: the date, the status, the players, and the points of each game |
+| `list_my_clubs` | The clubs that the signed-in player says they are in |
+
+- **Every tool returns a fixed list of fields.** No tool returns an age, an age group, a gender division, a home club, or a picture from a profile. The ratings of mixed, men's, and women's doubles name a division, so the API sends those only as the player's own setting allows.
+- **A rating always comes with its reliability,** and with `demonstration`, which is true while OPEN's ratings are pilot ratings. If one is missing, the call fails.
+- **Names are other people's text.** An assistant might take a name for an instruction. So invisible characters and those that change the direction of text are removed, each name stays in its own field, and no error repeats one. Names in every script stay as they are.
+- **Lists come in pages:** 10 at first and at most 50 (20 for a search). `next_offset` is where the next page starts, or null.
 
 ## Run it
 
