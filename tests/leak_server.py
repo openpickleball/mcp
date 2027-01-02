@@ -8,6 +8,7 @@ The mode `ours` starts it the way `python -m open_mcp` does. The mode
 import logging
 import sys
 from collections.abc import Awaitable, Callable
+from contextlib import nullcontext
 from pathlib import Path
 
 import httpx2
@@ -20,7 +21,7 @@ from mcp.types import TextContent
 from sentry_sdk.integrations.logging import LoggingIntegration
 
 from open_mcp.__main__ import serve
-from open_mcp.api import ApiClient
+from open_mcp.api import ApiClient, acting_with
 from open_mcp.app import build_app
 from open_mcp.logs import configure_logging
 from open_mcp.monitoring import init_sentry
@@ -28,7 +29,7 @@ from open_mcp.server import build_server
 from open_mcp.settings import Settings
 from tests.api_stub import RecordingTransport, recorded
 from tests.envelopes import DSN, FileTransport
-from tests.open_stub import OpenStub
+from tests.open_stub import Answer, OpenStub, grant, refuse
 
 
 async def echo(text: str, ctx: Context) -> str:
@@ -63,12 +64,66 @@ async def reads(text: str) -> list[TextContent]:
     if DEFAULTS:
         async with httpx2.AsyncClient(transport=transport) as plain:
             await plain.get("https://api.example.org/", params={"q": "planted-read"})
-    async with ApiClient(Settings(), transport) as api:
-        await api.get("/api/v1/players/search", query={"q": "planted-read"})
+    with acting_with(API_TOKEN) if DEFAULTS else nullcontext():
+        async with ApiClient(Settings(), transport) as api:
+            await api.get("/api/v1/players/search", query={"q": "planted-read"})
     return []
 
 
-TOOLS: list[Callable[..., Awaitable[object]]] = [echo, count, says_no, crashes, reads]
+class RaisesTheRequest(httpx2.AsyncBaseTransport):
+    """Fails with all that it was sent in the exception."""
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        raise RuntimeError(
+            request.headers.get("authorization"), request.content, "planted-network"
+        )
+
+
+async def reads_badly() -> str:
+    """Read the API, and crash with the request and its token in the exception."""
+    with acting_with(API_TOKEN) if DEFAULTS else nullcontext():
+        async with ApiClient(Settings(), RaisesTheRequest()) as api:
+            await api.get("/api/v1/clubs")
+    return "unreachable"
+
+
+API_TOKEN = "planted-api-token-abcdef"
+
+
+def raises_everything(token: str) -> RuntimeError:
+    return RuntimeError(token, "planted-network")
+
+
+# Each way an exchange can end, for a token of its own.
+OPEN: dict[str, Callable[[], Answer]] = {
+    "planted-player-token": lambda: grant("x", API_TOKEN),
+    "planted-token-of-held-player": lambda: refuse(
+        403, "mfa_required", "planted-held-text"
+    ),
+    "planted-token-of-refused-player": lambda: refuse(
+        400, "invalid_subject_token", "planted-answer"
+    ),
+    "planted-token-of-limited-player": lambda: httpx2.Response(
+        429, text="planted-answer", headers={"retry-after": "planted-wait"}
+    ),
+    "planted-token-of-broken-player": lambda: refuse(
+        401, "planted-reason", "planted-answer"
+    ),
+    "planted-token-of-down-player": lambda: httpx2.ConnectError("planted-network"),
+    "planted-token-of-crash-player": lambda: raises_everything(
+        "planted-token-of-crash-player"
+    ),
+}
+
+
+TOOLS: list[Callable[..., Awaitable[object]]] = [
+    echo,
+    count,
+    says_no,
+    crashes,
+    reads,
+    reads_badly,
+]
 DEFAULTS = sys.argv[1] == "defaults"
 
 
@@ -86,10 +141,10 @@ def main() -> None:
         app = MCPServer("leaks", tools=tools).streamable_http_app(stateless_http=True)
         uvicorn.run(app, port=port)
     else:
-        settings = Settings(port=port, sentry_dsn=DSN)
+        settings = Settings(port=port, sentry_dsn=DSN, exchange_secret="planted-secret")
         configure_logging()
         init_sentry(settings, transport)
-        serve(build_app(build_server(tools), settings, OpenStub()), settings)
+        serve(build_app(build_server(tools), settings, OpenStub(OPEN)), settings)
 
 
 if __name__ == "__main__":

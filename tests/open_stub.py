@@ -16,11 +16,11 @@ def api_token_for(token: str) -> str:
     return f"{token}-at-the-api".replace(".", "-")
 
 
-def grant(token: str) -> httpx2.Response:
+def grant(token: str, api_token: str | None = None) -> httpx2.Response:
     return httpx2.Response(
         200,
         json={
-            "access_token": api_token_for(token),
+            "access_token": api_token or api_token_for(token),
             "issued_token_type": "urn:ietf:params:oauth:token-type:access_token",
             "token_type": "Bearer",
             "expires_in": 60,
