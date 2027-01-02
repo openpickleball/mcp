@@ -43,7 +43,7 @@ def request(token: str, method: str, number: int, version: str) -> dict[str, Any
         "authorization": f"Bearer {token}",
         "mcp-protocol-version": version,
         # A source of its own, from the range for documentation and tests.
-        "do-connecting-ip": f"2001:db8:{number >> 16:x}:{number & 0xFFFF:x}::1",
+        "do-connecting-ip": f"2001:db8:{number & 0xFFFF:x}::1",
     }
     if version == "2026-07-28":
         headers["mcp-method"] = method
@@ -93,9 +93,9 @@ async def phase(
             while True:
                 start = time.perf_counter()
                 answer = await http.post("/mcp", **call(number))
-                if answer.status_code != 503 or answer.headers["retry-after"] != "1":
+                if answer.headers.get("retry-after") != "1":
                     break
-                # No free slot: a client waits and tries again.
+                # No free slot, or no place for a new token: wait and try again.
                 waits += 1
                 await asyncio.sleep(0.1)
             times.append(time.perf_counter() - start)
@@ -111,7 +111,7 @@ async def phase(
     print(
         f"{name}: {total} requests, {at_once} at once, {total / seconds:.0f} a second, "
         f"95% under {slow * 1000:.0f} ms, answers {dict(sorted(statuses.items()))}, "
-        f"{waits} times no free slot, "
+        f"{waits} times no free place, "
         f"memory {used('memory.peak')} MiB at most, {used('anon')} MiB now",
         flush=True,
     )
