@@ -68,10 +68,10 @@ curl --include --request POST https://mcp.openpb.org/mcp
 The limit on failed tokens counts by the header `do-connecting-ip`. It works only if App Platform replaces one that a client sends. This sends 200 made-up tokens, each with another forged address:
 
 ```bash
-for i in $(seq 200); do printf 'header = "Authorization: Bearer %030d"\nheader = "do-connecting-ip: 203.0.113.%d"\n' "$i" "$i" | curl --config - --silent --output /dev/null --write-out '%{http_code}\n' --request POST https://mcp.openpb.org/mcp & done | sort | uniq --count
+seq 200 | xargs -P 10 -I{} sh -c 'curl --silent --output /dev/null --write-out "%{http_code}\n" --request POST --header "Authorization: Bearer $(printf %030d {})" --header "do-connecting-ip: 203.0.113.{}" https://mcp.openpb.org/mcp' | sort | uniq -c
 ```
 
-Check: some answers are 401 and **many are 429**. If all are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
+Check: 60 to 80 answers are 401, and **the rest are 429**. If all are 401, the forged address counts and the limit does not work. Stop, and do not open the server to players.
 
 ### 7. Make the token that deploys
 
