@@ -107,3 +107,25 @@ async def test_junk_from_many_addresses_leaves_slots_for_known_tokens() -> None:
         for task in flood:
             task.cancel()
         await asyncio.gather(*flood, return_exceptions=True)
+
+
+async def test_a_client_with_a_whole_ipv6_block_is_one_source() -> None:
+    junk = [f"planted-junk-token-{number:04}" for number in range(8)]
+    stub = SlowOpen(0, held=junk[3:])
+    async with (
+        serving(app(stub, failed_tokens_per_minute=3)) as url,
+        client(url) as http,
+    ):
+        for number in range(3):
+            await send(http, junk[number], f"2001:db8:1:{number}::1")
+        flood = [
+            asyncio.create_task(send(http, junk[number], f"2001:db8:1:{number}::1"))
+            for number in range(3, 8)
+        ]
+        async with asyncio.timeout(5):
+            while stub.waiting + sum(task.done() for task in flood) < len(flood):
+                await asyncio.sleep(0.01)
+        assert stub.waiting == 2
+        for task in flood:
+            task.cancel()
+        await asyncio.gather(*flood, return_exceptions=True)
