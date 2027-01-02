@@ -2,14 +2,15 @@
 
 A read-only [Model Context Protocol](https://modelcontextprotocol.io) server for OPEN, the Open Pickleball Evaluation Network. It will let AI assistants read OPEN data through the public API.
 
-This repository is being set up. The server runs, but it has no tools yet, and there is no release.
+This repository is being set up. Players can sign in through their assistant, but the server has no tools yet, and OPEN does not host it yet.
 
 ## What it does and does not do
 
-- It sends only `GET` requests, only to `/api/v1/` of the OPEN API. It cannot change anything.
-- It keeps nothing: no database, no files, no sessions, no cookies, and no cache of players' data.
+- It reads OPEN with `GET` requests to `/api/v1/` only. Its one `POST` goes to OPEN's token exchange (see [Sign-in](#sign-in)). It cannot change anything.
+- It keeps nothing: no database, no files, no sessions, no cookies, no token, and no cache of players' data.
 - Its logs and error reports hold no input, no output, no token, and no client address. A log line names the tool, the result, and the time it took.
-- It serves protocol versions 2026-07-28 and 2025-11-25 over Streamable HTTP, at `/mcp`. The SDK also accepts older versions, which nothing here tests. `GET /health` answers `{"status": "ok"}`.
+- It serves protocol versions 2026-07-28 and 2025-11-25 over Streamable HTTP, at `/mcp`. The SDK also accepts older versions, which nothing here tests.
+- `GET /health` answers `{"status": "ok"}`. That and the sign-in's metadata are the only two things that need no token.
 
 ## Run it
 
@@ -17,17 +18,46 @@ You need [uv](https://docs.astral.sh/uv/). It installs the right Python.
 
 ```bash
 uv sync
-uv run python -m open_mcp
+cp .env.example .env
+uv run --env-file .env python -m open_mcp
 ```
+
+First set `OPEN_EXCHANGE_SECRET` in `.env`, or the server does not start. Without an OPEN to ask, any 43 letters and digits will do: the server then runs, and answers a token with a 503. With a local copy of OPEN's backend, its command `manage.py mcp_server_secret rotate` makes a real one.
 
 Or in a container, which needs no root and no disk:
 
 ```bash
 docker build -t open-mcp .
-docker run --rm -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges open-mcp
+docker run --rm -p 127.0.0.1:8080:8080 --read-only --cap-drop ALL --security-opt no-new-privileges --env-file .env --env HOST=0.0.0.0 open-mcp
 ```
 
 The server listens on `http://127.0.0.1:8080/mcp`.
+
+## Sign-in
+
+A player signs in at OPEN through their assistant, which then sends a token with each request. That token is for this server only. MCP forbids a server to pass it on, so the server trades it at OPEN's exchange for a second token that works on OPEN's API only, for at most 60 seconds. It does that again for every request, and keeps neither token.
+
+OPEN is the only one that can tell who a token is for, what it may do, and if it still works. So nothing is answered before OPEN has said so, the list of tools included.
+
+| What OPEN says | What the client gets |
+| --- | --- |
+| The token is good | The answer |
+| The token is bad: it expired, was removed, or is for something else | 401 with a `WWW-Authenticate` header, which makes the client sign in again |
+| The token is good, but the player must do something at OPEN first | The list of tools. Each tool call is an error that says what to do |
+| Too many requests | 429 with `Retry-After` |
+| Nothing, or something that makes no sense | 503 with `Retry-After`. Never a 401, so an outage signs nobody out |
+
+The address of the server (`https://mcp.openpb.org/mcp`), the place to sign in (`https://app.openpb.org`), and the one scope (`players:read`) are constants in `open_mcp/sign_in.py`. OPEN compares a token with the same address, so a setting could only be wrong. A client finds them at `/.well-known/oauth-protected-resource/mcp`.
+
+### Limits on tokens
+
+OPEN does not limit tokens that fail, because one shared limit would let a stranger lock every player out. So this server limits them, by the address that they came from.
+
+- After `FAILED_TOKENS_PER_MINUTE` failures, a new token from that address gets a 429 until the limit refills, a little each second. An IPv6 address counts by its /64.
+- A token that worked in the last hour passes that limit. Many players share the addresses of their assistant's provider, so a stranger there cannot stop them. The server remembers only a keyed hash of the token, in memory, and still asks OPEN each time.
+- **What is left:** a player whose token is new, such as after a refresh, waits while somebody else at the same address is over the limit. That is a 429, never a sign-out.
+- A token of the wrong shape gets a 401, and OPEN is not asked.
+- One token can have `MAX_REQUESTS_PER_TOKEN` requests at once, so one player cannot use every slot.
 
 ## Settings
 
@@ -45,6 +75,10 @@ All settings are environment variables. `.env.example` lists them.
 | `API_CONNECT_TIMEOUT_SECONDS` | `3` | The time to connect to the API |
 | `API_READ_TIMEOUT_SECONDS` | `10` | The time to wait for the next part of an answer |
 | `API_TOTAL_TIMEOUT_SECONDS` | `15` | The time for a whole API call |
+| `OPEN_EXCHANGE_SECRET` | none | Required. The 43 characters that prove to OPEN that this is its server |
+| `CLIENT_IP_HEADER` | empty | The header that holds the client's address, such as `do-connecting-ip`. Name only one that the proxy always sets itself, or anyone can avoid the limit. Empty uses the connection's address, which behind a proxy is the proxy's |
+| `FAILED_TOKENS_PER_MINUTE` | `60` | How many tokens from one address may fail each minute |
+| `MAX_REQUESTS_PER_TOKEN` | `8` | One more at once gets a 429 |
 | `SENTRY_DSN` | empty | Error reports start only with a DSN |
 | `SENTRY_ENVIRONMENT`, `SENTRY_RELEASE` | empty | Labels for the error reports |
 
@@ -52,11 +86,24 @@ A bad value stops the server with a message that names the variable. A `HOST` th
 
 ### Put a proxy in front
 
-The limits above start when a request's headers are complete. They do not cover a connection that never finishes its headers, that sends nothing, or that never reads its answer. Before anyone else can reach the server, put a proxy in front of it that limits those.
+The limits above start when a request's headers are complete. They do not cover a connection that never finishes its headers, that sends nothing, or that never reads its answer. Before anyone else can reach the server, put a proxy in front of it that limits those, and set `CLIENT_IP_HEADER` to the header in which it puts the client's address.
+
+[docs/hosting.md](docs/hosting.md) has the steps to host the server, and to deploy it.
 
 ## Logs
 
-The server writes one JSON object on each line of its standard output. Its own lines have an `event`: `server_started`, `tool_call`, `request_refused`, or `request_timeout`. A line from a library has only the place that wrote it, and the class and place of each exception. Sentry gets the `ERROR` lines, at most ten in any minute. The message is left out on purpose, because it can hold a player's data. `request_id` is the same as the `X-Request-ID` header of the answer.
+The server writes one JSON object on each line of its standard output. Its own lines have an `event`: `server_started`, `tool_call`, `request_refused`, `request_timeout`, or `exchange_counts`. A line from a library has only the place that wrote it, and the class and place of each exception. Sentry gets the `ERROR` lines, at most ten in any minute. The message is left out on purpose, because it can hold a player's data. `request_id` is the same as the `X-Request-ID` header of the answer.
+
+`exchange_counts` comes once a minute while tokens arrive, and once when the server stops. It says how many there were since the last one, as numbers only:
+
+| Count | Meaning |
+| --- | --- |
+| `sent` | Exchanges that this server asked OPEN for. OPEN's own count should be the same. If OPEN counts more, somebody else may have the secret |
+| `granted`, `refused`, `held`, `throttled` | What OPEN said, as in the table above |
+| `failed` | OPEN was down or too slow |
+| `broken` | OPEN did not take this server's secret, or an answer made no sense. The line is then an `ERROR`, because somebody has to repair it |
+| `limited` | Not sent: the address was over the limit |
+| `malformed` | Not sent: the token had the wrong shape |
 
 ## Contribute
 
