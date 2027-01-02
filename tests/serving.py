@@ -9,6 +9,8 @@ import httpx2
 import uvicorn
 from starlette.types import ASGIApp
 
+from tests.open_stub import GOOD
+
 LEGACY = "2025-11-25"
 MODERN = "2026-07-28"
 VERSIONS = (LEGACY, MODERN)
@@ -32,8 +34,14 @@ async def serving(app: ASGIApp) -> AsyncIterator[str]:
         await task
 
 
+def bearer(token: str) -> dict[str, str]:
+    return {"authorization": f"Bearer {token}"}
+
+
 def headers(version: str, method: str, name: str | None = None) -> dict[str, str]:
+    """What a client that is signed in sends."""
     found = {
+        **bearer(GOOD),
         "content-type": "application/json",
         "accept": "application/json, text/event-stream",
         "mcp-protocol-version": version,

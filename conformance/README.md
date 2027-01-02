@@ -8,7 +8,7 @@ uv run python conformance/run.py 2025-11-25
 uv run python conformance/run.py 2026-07-28
 ```
 
-The suite needs a server with tools of its own. `serve.py` puts the MCP SDK's example server behind OPEN's `build_app`, so the suite tests how OPEN answers requests: no sessions, the limits, and the `Host` and `Origin` checks. The tests in `tests/` cover `build_server`.
+The suite needs a server with tools of its own. `serve.py` puts the MCP SDK's example server behind OPEN's `build_app`, so the suite tests how OPEN answers requests: the sign-in, no sessions, the limits, and the `Host` and `Origin` checks. The suite cannot sign in, so `serve.py` adds a made-up token to each request and answers the exchange itself. The tests in `tests/` cover `build_server`.
 
 ## Expected failures
 

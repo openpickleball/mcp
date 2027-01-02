@@ -20,18 +20,22 @@ from mcp.types import (
 from pydantic import ValidationError
 
 from open_mcp import VERSION
-from open_mcp.api import ApiError
+from open_mcp.api import ApiError, acting_with
+from open_mcp.exchange import Granted, Held
 from open_mcp.logs import ToolOutcome, log_event, note_api_error, tool_outcome
+from open_mcp.sign_in import OUTCOME
 
-# The tools are the same for everyone, and public in this repository.
-_ONE_HOUR = CacheHint(ttl_ms=3_600_000, scope="public")
+# The tools are the same for everyone. Private all the same, because a shared
+# cache would also answer someone who has no token.
+_ONE_HOUR = CacheHint(ttl_ms=3_600_000, scope="private")
 
 
 class OpenServer(MCPServer):
-    """Tells the log line which API error ended a tool, if one did.
+    """Runs a tool with the API token of its request, and no other.
 
-    A tool can catch an API error and then fail for another reason, so only the
-    error that leaves the tool counts.
+    It also tells the log line which API error ended a tool, if one did. A tool
+    can catch an API error and then fail for another reason, so only the error
+    that leaves the tool counts.
     """
 
     async def call_tool(
@@ -40,12 +44,27 @@ class OpenServer(MCPServer):
         arguments: dict[str, Any],
         context: Context[Any, Any] | None = None,
     ) -> CallToolResult | InputRequiredResult:
+        outcome = _sign_in_of(context)
+        if isinstance(outcome, Held):
+            note_api_error("held")
+            raise ApiError("held", outcome.text)
         try:
-            return await super().call_tool(name, arguments, context)
+            with acting_with(outcome.api_token):
+                return await super().call_tool(name, arguments, context)
         except ToolError as error:
             cause = error.__cause__
             note_api_error(cause.code if isinstance(cause, ApiError) else None)
             raise
+
+
+def _sign_in_of(context: Context[Any, Any] | None) -> Granted | Held:
+    """What OPEN said about the request's token. Without that, nothing runs."""
+    request = context.request_context.request if context is not None else None
+    scope = getattr(request, "scope", None) or {}
+    outcome = scope.get(OUTCOME)
+    if not isinstance(outcome, Granted | Held):
+        raise RuntimeError("This call did not pass the sign-in.")
+    return outcome
 
 
 def build_server(tools: Iterable[Tool]) -> MCPServer:

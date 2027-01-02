@@ -1,9 +1,18 @@
 # The last rule that matches a path wins. A test checks that each path exists.
 * @openpickleball/maintainers
 
-# What may leave this server: requests to the API, logs, and error reports.
+# Who gets in: the sign-in, the exchange, and the limits on failed tokens.
+/open_mcp/sign_in.py @openpickleball/maintainers
+/open_mcp/exchange.py @openpickleball/maintainers
+/open_mcp/sources.py @openpickleball/maintainers
+
+# What may leave this server: requests to OPEN, logs, and error reports.
+/open_mcp/transport.py @openpickleball/maintainers
 /open_mcp/api.py @openpickleball/maintainers
 /open_mcp/logs.py @openpickleball/maintainers
 /open_mcp/monitoring.py @openpickleball/maintainers
 
+# What runs in production, and how it gets there.
+/.do/ @openpickleball/maintainers
+/scripts/ @openpickleball/maintainers
 /.github/ @openpickleball/maintainers

@@ -1,13 +1,18 @@
 """The tool list is fixed, and each tool call writes one safe log line."""
 
+import asyncio
+import contextvars
 import json
 import logging
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx2
 import pytest
 from mcp import Client, MCPError
+from mcp.client.streamable_http import streamable_http_client
+from mcp.server.mcpserver import Context
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.server.mcpserver.tools import Tool
 from mcp.types import CallToolResult, TextContent
@@ -18,10 +23,12 @@ from open_mcp.app import build_app
 from open_mcp.server import build_server
 from open_mcp.settings import Settings
 from tests.api_stub import RecordingTransport, recorded
+from tests.open_stub import GOOD, OpenStub, api_token_for
 from tests.serving import (
     LEGACY,
     MODERN,
     VERSIONS,
+    bearer,
     body,
     client,
     headers,
@@ -55,7 +62,9 @@ def tools(*functions: Any) -> list[Tool]:
 
 
 def app(*functions: Any, settings: Settings | None = None) -> Starlette:
-    return build_app(build_server(tools(*functions)), settings or Settings())
+    return build_app(
+        build_server(tools(*functions)), settings or Settings(), OpenStub()
+    )
 
 
 @pytest.fixture
@@ -80,7 +89,12 @@ def tool_lines(lines: list[str]) -> list[dict[str, Any]]:
 @asynccontextmanager
 async def connected(url: str, version: str) -> AsyncIterator[Client]:
     mode = "legacy" if version == LEGACY else MODERN
-    async with Client(f"{url}/mcp", mode=mode) as session:
+    async with (
+        httpx2.AsyncClient(headers=bearer(GOOD), timeout=30) as http,
+        Client(
+            streamable_http_client(f"{url}/mcp", http_client=http), mode=mode
+        ) as session,
+    ):
         yield session
 
 
@@ -102,13 +116,13 @@ async def test_the_tool_list_has_a_fixed_order(version: str) -> None:
     assert first.index(b'"alpha"') < first.index(b'"beta"') < first.index(b'"gamma"')
 
 
-async def test_the_tool_list_can_be_cached_by_everyone() -> None:
+async def test_the_tool_list_can_be_cached_by_one_client() -> None:
     result = json.loads(await listed(app(alpha), MODERN))["result"]
     assert result["ttlMs"] == 3_600_000
-    assert result["cacheScope"] == "public"
+    assert result["cacheScope"] == "private"
 
 
-async def test_discover_can_be_cached_by_everyone() -> None:
+async def test_discover_can_be_cached_by_one_client() -> None:
     async with serving(app(alpha)) as url, client(url) as http:
         answer = await http.post(
             "/mcp",
@@ -116,7 +130,7 @@ async def test_discover_can_be_cached_by_everyone() -> None:
             json=body(MODERN, "server/discover"),
         )
     result = answer.json()["result"]
-    assert (result["ttlMs"], result["cacheScope"]) == (3_600_000, "public")
+    assert (result["ttlMs"], result["cacheScope"]) == (3_600_000, "private")
 
 
 async def test_subscriptions_are_not_served() -> None:
@@ -290,3 +304,74 @@ async def test_the_sdk_client_can_call_a_tool(version: str) -> None:
         result = await session.call_tool("beta", {"count": 3})
     assert isinstance(result, CallToolResult)
     assert result.structured_content == {"count": 3}
+
+
+# The token of each call
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_calls_at_once_never_share_a_token(version: str) -> None:
+    """Each tool call waits until all have started, so they all overlap."""
+    everyone = asyncio.Barrier(8)
+    transport = RecordingTransport(recorded("player"))
+
+    async def reads(name: str) -> str:
+        """Read as the player."""
+        async with ApiClient(Settings(), transport) as api:
+            await everyone.wait()
+            await api.get("/api/v1/clubs", query={"name": name})
+            await everyone.wait()
+            await api.get("/api/v1/clubs", query={"name": name})
+        return name
+
+    async with serving(app(reads)) as url, client(url) as http:
+
+        async def call(name: str) -> httpx2.Response:
+            found = tool_call(version, "reads", {"name": name})
+            found["headers"] |= bearer(f"{GOOD}-{name}")
+            return await http.post("/mcp", **found)
+
+        names = [f"player-{number}" for number in range(8)]
+        answers = await asyncio.gather(*(call(name) for name in names))
+    for name, answer in zip(names, answers, strict=True):
+        assert name in answer.text
+    assert len(transport.requests) == 16
+    for request in transport.requests:
+        expected = api_token_for(f"{GOOD}-{request.url.params['name']}")
+        assert request.headers.get_list("authorization") == [f"Bearer {expected}"]
+
+
+@pytest.mark.parametrize("version", VERSIONS)
+async def test_a_tool_cannot_find_the_players_token(version: str) -> None:
+    found: list[str] = []
+
+    async def looks(ctx: Context) -> str:
+        """Look everywhere that a tool can."""
+        request = ctx.request_context.request
+        found.append(repr(dict(ctx.headers or {})))
+        found.append(repr(request.scope if request else None))
+        found.append(repr(list(contextvars.copy_context().items())))
+        return ""
+
+    async with serving(app(looks)) as url, client(url) as http:
+        await http.post("/mcp", **tool_call(version, "looks"))
+    assert len(found) == 3
+    assert GOOD not in "".join(found).replace(api_token_for(GOOD), "")
+
+
+async def test_a_call_that_passed_no_sign_in_runs_no_tool() -> None:
+    ran: list[bool] = []
+
+    async def runs() -> str:
+        """Say that it ran."""
+        ran.append(True)
+        return ""
+
+    server = build_server(tools(runs))
+    with pytest.raises(RuntimeError, match="sign-in"):
+        await server.call_tool("runs", {})
+    async with Client(server) as session:
+        result = await session.call_tool("runs", {})
+    assert isinstance(result, CallToolResult)
+    assert result.is_error
+    assert ran == []

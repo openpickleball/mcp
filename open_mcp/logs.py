@@ -12,7 +12,7 @@ import sys
 import threading
 from collections.abc import Iterator
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, fields
 from types import TracebackType
 from typing import Any
 
@@ -66,6 +66,38 @@ def log_event(
     _logger.info(event, extra=fields)
 
 
+@dataclass
+class ExchangeCounts:
+    """What became of the tokens since the last line, as numbers only.
+
+    `sent` is every exchange asked for. One that the client did not wait for has
+    no outcome. `limited` and `malformed` tokens were not sent.
+    """
+
+    sent: int = 0
+    granted: int = 0
+    refused: int = 0
+    held: int = 0
+    throttled: int = 0
+    failed: int = 0
+    broken: int = 0
+    limited: int = 0
+    malformed: int = 0
+
+    def write(self) -> None:
+        """Write one line and start again at 0. Nothing to count writes nothing."""
+        counts = asdict(self)
+        if not any(counts.values()):
+            return
+        # Broken is a wrong secret or a defect, which somebody has to repair, so
+        # it must reach Sentry.
+        level = logging.ERROR if self.broken else logging.INFO
+        event = "exchange_counts"
+        _logger.log(level, event, extra={"event": event, "counts": counts})
+        for each in fields(self):
+            setattr(self, each.name, 0)
+
+
 class JsonFormatter(logging.Formatter):
     """One JSON object for each record, without its message or arguments."""
 
@@ -81,6 +113,13 @@ class JsonFormatter(logging.Formatter):
                 value = getattr(record, name, None)
                 if value is not None:
                     line[name] = value
+            counts = getattr(record, "counts", None)
+            if counts is not None:
+                line["counts"] = {
+                    name: value
+                    for name, value in counts.items()
+                    if isinstance(value, int)
+                }
         if "event" not in line:
             line["at"] = where(record)
         rid = request_id.get()

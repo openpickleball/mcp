@@ -42,7 +42,8 @@ def serve(app: ASGIApp, settings: Settings) -> None:
         log_config=None,
         access_log=False,
         server_header=False,
-        # Nothing here uses the client's address.
+        # Else uvicorn takes the client's address from X-Forwarded-For, which a
+        # client can forge. `CLIENT_IP_HEADER` names the one header that counts.
         proxy_headers=False,
         ws="none",
         timeout_graceful_shutdown=_SHUTDOWN_SECONDS,

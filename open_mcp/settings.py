@@ -22,6 +22,11 @@ _ALLOWED_HOST = re.compile(rf"{_HOST_NAME}(?::(?:[0-9]{{1,5}}|\*))?")
 _ALLOWED_ORIGIN = re.compile(
     rf"[A-Za-z][A-Za-z0-9+.-]*://{_ALLOWED_HOST.pattern}|(?!https?:)[a-z][a-z0-9+.-]*://\*"
 )
+# What OPEN makes: 32 random bytes as URL-safe text.
+_SECRET = re.compile(r"[A-Za-z0-9_-]{43}")
+_HEADER_NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+# A client can send any value in these, and proxies add to it.
+_FORGEABLE = ("x-forwarded-for", "forwarded")
 
 
 class SettingsError(ValueError):
@@ -46,13 +51,21 @@ class Settings:
     api_connect_timeout: float = 3
     api_read_timeout: float = 10
     api_total_timeout: float = 15
+    # Required in the environment. Empty is only for code that sends nothing.
+    exchange_secret: str = field(default="", repr=False)
+    client_ip_header: str = ""
+    failed_tokens_per_minute: int = 60
+    max_requests_per_token: int = 8
     sentry_dsn: str = field(default="", repr=False)
     sentry_environment: str = ""
     sentry_release: str = ""
 
     @classmethod
     def from_env(cls, environ: Mapping[str, str]) -> "Settings":
-        """Read the variables. One that is missing or empty has its default."""
+        """Read the variables. One that is missing or empty has its default.
+
+        `OPEN_EXCHANGE_SECRET` has none: without it nobody could sign in.
+        """
         env = _Reader(environ)
         return cls(
             api_origin=env.api_origin("OPEN_API_BASE_URL", cls.api_origin),
@@ -83,6 +96,14 @@ class Settings:
             ),
             api_total_timeout=env.seconds(
                 "API_TOTAL_TIMEOUT_SECONDS", cls.api_total_timeout
+            ),
+            exchange_secret=env.secret("OPEN_EXCHANGE_SECRET"),
+            client_ip_header=env.ip_header("CLIENT_IP_HEADER"),
+            failed_tokens_per_minute=env.whole(
+                "FAILED_TOKENS_PER_MINUTE", cls.failed_tokens_per_minute
+            ),
+            max_requests_per_token=env.whole(
+                "MAX_REQUESTS_PER_TOKEN", cls.max_requests_per_token
             ),
             sentry_dsn=env.dsn("SENTRY_DSN"),
             sentry_environment=env.text("SENTRY_ENVIRONMENT", ""),
@@ -136,6 +157,22 @@ class _Reader:
                 name,
                 "an origin with no path, such as https://api.example.org. "
                 "http is only for a loopback host",
+            )
+        return value
+
+    def secret(self, name: str) -> str:
+        value = self.text(name, "")
+        if not _SECRET.fullmatch(value):
+            raise SettingsError(name, "set to the 43 characters that OPEN made")
+        return value
+
+    def ip_header(self, name: str) -> str:
+        value = self.text(name, "").lower()
+        if value and (not _HEADER_NAME.fullmatch(value) or value in _FORGEABLE):
+            raise SettingsError(
+                name,
+                "the name of a header that only the proxy can set, "
+                "never X-Forwarded-For or Forwarded",
             )
         return value
 

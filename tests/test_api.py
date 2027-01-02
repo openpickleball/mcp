@@ -9,8 +9,9 @@ from contextlib import asynccontextmanager
 import httpx2
 import pytest
 
-from open_mcp.api import ApiClient, ApiError, RefusedRequestError, retry_after_seconds
+from open_mcp.api import ApiClient, ApiError, acting_with, retry_after_seconds
 from open_mcp.settings import Settings
+from open_mcp.transport import RefusedRequestError
 from tests.api_stub import RecordingTransport, recorded
 
 pytestmark = pytest.mark.anyio
@@ -20,10 +21,23 @@ SETTINGS = Settings(api_origin=ORIGIN)
 PLAYER = "/api/v1/players/{code}"
 
 
+API_TOKEN = "planted-api-token-0001"
+
+
+@asynccontextmanager
+async def signed_in(
+    settings: Settings, transport: httpx2.AsyncBaseTransport | None = None
+) -> AsyncIterator[ApiClient]:
+    """A client inside a call that has an API token."""
+    with acting_with(API_TOKEN):
+        async with ApiClient(settings, transport) as api:
+            yield api
+
+
 async def fail(*answers: httpx2.Response | Exception) -> ApiError:
     """The error a call ends with, after checking that it sent one request."""
     transport = RecordingTransport(*answers)
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(ApiError) as caught:
             await api.get("/api/v1/clubs")
     assert len(transport.requests) == 1
@@ -32,7 +46,7 @@ async def fail(*answers: httpx2.Response | Exception) -> ApiError:
 
 async def test_a_get_returns_the_json() -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         body = await api.get(
             PLAYER,
             path={"code": "P7K2M9QX"},
@@ -48,7 +62,41 @@ async def test_a_get_returns_the_json() -> None:
     assert str(request.url).startswith(f"{ORIGIN}/api/v1/players/P7K2M9QX?")
     assert dict(request.url.params) == {"limit": "5", "q": "a&b=c/../d"}
     assert request.headers["user-agent"] == "OPEN-mcp"
-    assert "authorization" not in request.headers
+    assert request.headers.get_list("authorization") == [f"Bearer {API_TOKEN}"]
+
+
+# The token of this call, and no other
+
+
+async def test_without_a_token_nothing_is_sent() -> None:
+    transport = RecordingTransport(recorded("player"))
+    async with ApiClient(SETTINGS, transport) as api:
+        with pytest.raises(RefusedRequestError):
+            await api.get("/api/v1/clubs")
+        with acting_with(API_TOKEN):
+            await api.get("/api/v1/clubs")
+        # Neither the client nor the context keeps it.
+        with pytest.raises(RefusedRequestError):
+            await api.get("/api/v1/clubs")
+    assert len(transport.requests) == 1
+    assert "authorization" not in api._client.headers
+
+
+async def test_calls_at_once_each_send_their_own_token() -> None:
+    transport = RecordingTransport(recorded("player"))
+    async with ApiClient(SETTINGS, transport) as api:
+
+        async def call(number: int) -> None:
+            with acting_with(f"token-{number}"):
+                for _ in range(3):
+                    await asyncio.sleep(0)
+                    await api.get("/api/v1/clubs", query={"n": number})
+
+        await asyncio.gather(*(call(number) for number in range(20)))
+    assert len(transport.requests) == 60
+    for request in transport.requests:
+        number = request.url.params["n"]
+        assert request.headers["authorization"] == f"Bearer token-{number}"
 
 
 # Only GET, only to /api/v1/ on the configured address
@@ -59,7 +107,7 @@ async def test_a_get_returns_the_json() -> None:
 )
 async def test_no_other_method_is_sent(method: str) -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(RefusedRequestError):
             await api._client.request(method, f"{ORIGIN}/api/v1/clubs")
     assert transport.requests == []
@@ -88,7 +136,7 @@ async def test_no_other_method_is_sent(method: str) -> None:
 )
 async def test_no_other_address_or_path_is_sent(url: str) -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(RefusedRequestError):
             await api._client.get(url)
     assert transport.requests == []
@@ -96,7 +144,7 @@ async def test_no_other_address_or_path_is_sent(url: str) -> None:
 
 async def test_a_header_or_an_option_cannot_change_the_address() -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(RefusedRequestError):
             await api._client.get(
                 f"{ORIGIN}/api/v1/clubs", headers={"Host": "other.example"}
@@ -111,7 +159,7 @@ async def test_a_header_or_an_option_cannot_change_the_address() -> None:
 @pytest.mark.parametrize("origin", [f"{ORIGIN}:443", "http://localhost:8000"])
 async def test_the_configured_address_can_name_its_port(origin: str) -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(Settings(api_origin=origin), transport) as api:
+    async with signed_in(Settings(api_origin=origin), transport) as api:
         await api.get("/api/v1/clubs")
     assert len(transport.requests) == 1
 
@@ -138,7 +186,7 @@ async def test_the_configured_address_can_name_its_port(origin: str) -> None:
 )
 async def test_a_hostile_path_value_is_refused_and_not_repeated(value: str) -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(ApiError) as caught:
             await api.get(PLAYER, path={"code": value})
     assert caught.value.code == "invalid_input"
@@ -151,7 +199,7 @@ async def test_a_hostile_path_value_is_refused_and_not_repeated(value: str) -> N
 @pytest.mark.parametrize("path", [{}, {"other": "X"}, {"code": "X", "other": "X"}])
 async def test_the_path_values_must_match_the_template(path: dict[str, str]) -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(ValueError, match="path values"):
             await api.get(PLAYER, path=path)
     assert transport.requests == []
@@ -171,7 +219,7 @@ async def test_no_cookie_is_kept() -> None:
     first = recorded("player")
     first.headers["set-cookie"] = "session=planted; Path=/"
     transport = RecordingTransport(first, recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         await api.get("/api/v1/clubs")
         await api.get("/api/v1/clubs")
         assert len(api._client.cookies) == 0
@@ -198,10 +246,10 @@ async def test_proxies_and_netrc_are_not_read(
 
     async with (
         listening(answer) as origin,
-        ApiClient(Settings(api_origin=origin)) as api,
+        signed_in(Settings(api_origin=origin)) as api,
     ):
         assert await api.get("/api/v1/clubs") == {}
-    assert b"authorization" not in seen[0].lower()
+    assert b"basic" not in seen[0].lower()
 
 
 # Each failure, from the recorded answers
@@ -277,7 +325,7 @@ async def test_other_answers_that_refuse_the_input(status: int) -> None:
 )
 async def test_a_query_that_cannot_be_an_address(query: dict[str, str]) -> None:
     transport = RecordingTransport(recorded("player"))
-    async with ApiClient(SETTINGS, transport) as api:
+    async with signed_in(SETTINGS, transport) as api:
         with pytest.raises(ApiError) as caught:
             await api.get("/api/v1/clubs", query=query)
     assert caught.value.code == "invalid_input"
@@ -402,7 +450,7 @@ async def drips(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> N
 async def test_a_server_that_closes_or_hangs(handler: Handler, code: str) -> None:
     async with listening(handler) as origin:
         settings = Settings(api_origin=origin, api_read_timeout=0.2)
-        async with ApiClient(settings) as api:
+        async with signed_in(settings) as api:
             with pytest.raises(ApiError) as caught:
                 await api.get("/api/v1/clubs")
     assert caught.value.code == code
@@ -413,7 +461,7 @@ async def test_a_slow_answer_ends_at_the_total_time() -> None:
         settings = Settings(
             api_origin=origin, api_read_timeout=5, api_total_timeout=0.3
         )
-        async with ApiClient(settings) as api:
+        async with signed_in(settings) as api:
             start = time.monotonic()
             with pytest.raises(ApiError) as caught:
                 await api.get("/api/v1/clubs")
@@ -424,7 +472,7 @@ async def test_a_slow_answer_ends_at_the_total_time() -> None:
 async def test_no_server_at_all() -> None:
     async with listening(closes) as origin:
         pass
-    async with ApiClient(Settings(api_origin=origin)) as api:
+    async with signed_in(Settings(api_origin=origin)) as api:
         with pytest.raises(ApiError) as caught:
             await api.get("/api/v1/clubs")
     assert caught.value.code == "unavailable"

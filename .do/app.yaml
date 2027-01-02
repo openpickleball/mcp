@@ -1,0 +1,72 @@
+# The app on DigitalOcean App Platform. docs/hosting.md has the steps.
+#
+# No workflow applies this file. A maintainer creates the app from it once, and
+# after that a deploy changes only the digest in the live app. A change here
+# does nothing until a maintainer applies it by hand.
+name: open-mcp
+region: nyc
+domains:
+  - domain: mcp.openpb.org
+    type: PRIMARY
+    minimum_tls_version: "1.2"
+alerts:
+  - rule: DEPLOYMENT_FAILED
+  - rule: DOMAIN_FAILED
+services:
+  - name: mcp
+    image:
+      registry_type: GHCR
+      registry: openpickleball
+      repository: mcp
+      # Only a placeholder. Never a tag, which can move to another image.
+      digest: sha256:0000000000000000000000000000000000000000000000000000000000000000
+    http_port: 8080
+    # $5.00 a month. A second or a larger container needs the owner's decision,
+    # and scripts/deploy_spec.py refuses to deploy to one.
+    instance_count: 1
+    instance_size_slug: apps-s-1vcpu-0.5gb
+    health_check:
+      http_path: /health
+      initial_delay_seconds: 5
+      period_seconds: 10
+      timeout_seconds: 3
+      success_threshold: 1
+      failure_threshold: 6
+    alerts:
+      - rule: CPU_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: MEM_UTILIZATION
+        operator: GREATER_THAN
+        value: 80
+        window: TEN_MINUTES
+      - rule: RESTART_COUNT
+        operator: GREATER_THAN
+        value: 2
+        window: TEN_MINUTES
+    envs:
+      - key: HOST
+        value: 0.0.0.0
+        scope: RUN_TIME
+      - key: OPEN_API_BASE_URL
+        value: https://api.openpb.org
+        scope: RUN_TIME
+      - key: MCP_ALLOWED_HOSTS
+        value: mcp.openpb.org
+        scope: RUN_TIME
+      # App Platform sets this header itself. The setup steps check that it
+      # replaces one that a client sends.
+      - key: CLIENT_IP_HEADER
+        value: do-connecting-ip
+        scope: RUN_TIME
+      - key: SENTRY_ENVIRONMENT
+        value: production
+        scope: RUN_TIME
+      # Secrets. Their values are only in the live app.
+      - key: OPEN_EXCHANGE_SECRET
+        type: SECRET
+        scope: RUN_TIME
+      - key: SENTRY_DSN
+        type: SECRET
+        scope: RUN_TIME

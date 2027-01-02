@@ -5,6 +5,7 @@ stdout, stderr, and Sentry envelopes. The same calls go to a server that uses
 the libraries' defaults, which shows that the test can fail.
 """
 
+import base64
 import json
 import os
 import re
@@ -25,6 +26,22 @@ from tests.serving import VERSIONS, body, headers, tool_call
 ROOT = Path(__file__).resolve().parent.parent
 
 
+# How the server's secret looks when it goes to OPEN.
+PAIR = base64.b64encode(b"open-mcp:planted-secret").decode()
+
+# What the sign-in answers to each, in the mode `ours`.
+TOKENS = {
+    "Bearer planted-token-of-held-player": 200,
+    "Bearer planted-token-of-refused-player": 401,
+    "Bearer planted-token-of-limited-player": 429,
+    "Bearer planted-token-of-broken-player": 503,
+    "Bearer planted-token-of-down-player": 503,
+    "Bearer planted-token-of-crash-player": 503,
+    "Bearer planted-short": 401,
+    "Basic planted-wrong-scheme": 401,
+}
+
+
 @dataclass(frozen=True)
 class Written:
     """All that a server wrote while it answered the calls."""
@@ -35,9 +52,9 @@ class Written:
 
     def planted(self) -> set[str]:
         sent = self.envelopes.read_bytes().decode() if self.envelopes.exists() else ""
-        return set(
-            re.findall(r"planted-[a-z-]*[a-z]", self.stdout + self.stderr + sent)
-        )
+        text = self.stdout + self.stderr + sent
+        found = set(re.findall(r"planted-[a-z-]*[a-z]", text))
+        return found | {PAIR} if PAIR in text else found
 
 
 def free_port() -> int:
@@ -58,7 +75,7 @@ def wait_until_ready(url: str) -> None:
     raise AssertionError("The server did not start.")
 
 
-def call_everything(url: str, version: str) -> None:
+def call_everything(mode: str, url: str, version: str) -> None:
     with httpx2.Client(base_url=url, trust_env=False, timeout=20) as http:
         for name, arguments in (
             ("echo", {"text": "planted-input"}),
@@ -66,14 +83,21 @@ def call_everything(url: str, version: str) -> None:
             ("says_no", {"text": "planted-input"}),
             ("crashes", {"text": "planted-input"}),
             ("reads", {"text": "planted-input"}),
+            ("reads_badly", {}),
             ("planted-tool", {"text": "planted-input"}),
         ):
             call = tool_call(version, name, arguments)
-            call["headers"]["authorization"] = "Bearer planted-token"
+            call["headers"]["authorization"] = "Bearer planted-player-token"
             call["headers"]["mcp-param-text"] = "planted-param"
             call["headers"]["mcp-session-id"] = "planted-session"
             answer = http.post("/mcp?q=planted-query", **call)
             assert answer.status_code in (200, 400), answer.text
+        for token, status in TOKENS.items():
+            call = tool_call(version, "echo", {"text": "planted-input"})
+            call["headers"]["authorization"] = token
+            answer = http.post("/mcp", **call)
+            # The defaults have no sign-in.
+            assert mode == "defaults" or answer.status_code == status, token
         for name, value in (
             ("origin", "https://planted-origin.example"),
             ("host", "planted-host.example"),
@@ -109,7 +133,7 @@ def written(mode: str, version: str, tmp_path: Path) -> Written:
     try:
         url = f"http://127.0.0.1:{port}"
         wait_until_ready(url)
-        call_everything(url, version)
+        call_everything(mode, url, version)
     finally:
         server.send_signal(signal.SIGTERM)
         stdout, stderr = server.communicate(timeout=20)
@@ -134,9 +158,24 @@ def test_nothing_planted_is_written(version: str, tmp_path: Path) -> None:
         ("says_no", "tool_error"),
         ("crashes", "tool_error"),
         ("reads", "forbidden"),
+        ("reads_badly", "tool_error"),
         ("unknown", "tool_error"),
+        ("echo", "held"),
     ]
-    [crash] = [line for line in lines if "exceptions" in line]
+    [counts] = [line["counts"] for line in lines if "counts" in line]
+    assert counts == {
+        "sent": 17,
+        # Seven tool calls, and the four unusual requests after them.
+        "granted": 11,
+        "refused": 1,
+        "held": 1,
+        "throttled": 1,
+        "failed": 1,
+        "broken": 2,
+        "limited": 0,
+        "malformed": 2,
+    }
+    [crash, other] = [line for line in lines if "exceptions" in line]
     assert {item["type"] for item in crash["exceptions"]} >= {
         "ExceptionGroup",
         "KeyError",
@@ -144,16 +183,23 @@ def test_nothing_planted_is_written(version: str, tmp_path: Path) -> None:
         "ValueError",
     }
 
-    # The crash is in Sentry, as its classes, with the same request id.
-    [event] = events(found.envelopes)
-    assert event["tags"] == {"request_id": crash["request_id"]}
-    assert event["logger"].startswith("mcp.")
+    assert {item["type"] for item in other["exceptions"]} >= {"RuntimeError"}
+
+    # The crashes are in Sentry, as their classes, with the same request ids. So
+    # are the counts, because an exchange was broken.
+    first, second, last = events(found.envelopes)
+    assert first["tags"] == {"request_id": crash["request_id"]}
+    assert second["tags"] == {"request_id": other["request_id"]}
+    assert first["logger"].startswith("mcp.")
+    assert last["logger"] == "open_mcp"
+    assert "tags" not in last
 
 
 @pytest.mark.parametrize("version", VERSIONS)
 def test_the_defaults_do_write_what_is_planted(version: str, tmp_path: Path) -> None:
     found = written("defaults", version, tmp_path)
     expected = {
+        PAIR,
         "planted-input",
         "planted-output",
         "planted-tool-error",
@@ -166,7 +212,9 @@ def test_the_defaults_do_write_what_is_planted(version: str, tmp_path: Path) -> 
         "planted-origin",
         "planted-host",
         "planted-path",
-        "planted-token",
+        "planted-player-token",
+        "planted-api-token-abcdef",
+        "planted-network",
         "planted-invalid",
         "planted-param",
         "planted-session",
