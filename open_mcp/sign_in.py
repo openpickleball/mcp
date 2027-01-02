@@ -4,6 +4,7 @@ Not the SDK's own check: that one turns every failure into a 401, and a client
 then signs the player out when OPEN is only down.
 """
 
+import asyncio
 import re
 import time
 from collections import Counter
@@ -13,9 +14,10 @@ from mcp.server.transport_security import (
     TransportSecurityMiddleware,
     TransportSecuritySettings,
 )
+from starlette.datastructures import Headers
 from starlette.requests import Request
 from starlette.responses import JSONResponse
-from starlette.types import ASGIApp, Receive, Scope, Send
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 
 from open_mcp.exchange import (
     Exchange,
@@ -50,6 +52,8 @@ OUTCOME: Final = "open_mcp.outcome"
 _BEARER = re.compile(rb"(?i:bearer) +([A-Za-z0-9._~+/-]+=*)")
 _SHORTEST_TOKEN, _LONGEST_TOKEN = 20, 128
 _OUTAGE_WAIT = 5
+# How long the whole body may take after the sign-in. A slow one holds a slot.
+BODY_SECONDS: float = 3
 
 
 def refusal(
@@ -110,6 +114,7 @@ class SignIn:
         self._exchange = exchange
         self._security = TransportSecurityMiddleware(security_settings(settings))
         self._ip_header = settings.client_ip_header
+        self._largest_body = settings.max_request_bytes
         self._most_at_once = settings.max_requests_per_token
         self._at_once: Counter[bytes] = Counter()
         self._failed = FailedTokens(settings.failed_tokens_per_minute, clock)
@@ -136,11 +141,46 @@ class SignIn:
             if isinstance(outcome, JSONResponse):
                 await outcome(scope, receive, send)
             else:
-                await self._app(_signed_in(scope, outcome), receive, send)
+                await self._pass_on(_signed_in(scope, outcome), receive, send)
         finally:
             self._at_once[digest] -= 1
             if not self._at_once[digest]:
                 del self._at_once[digest]
+
+    async def _pass_on(self, scope: Scope, receive: Receive, send: Send) -> None:
+        try:
+            async with asyncio.timeout(BODY_SECONDS):
+                first = await self._body(scope, receive)
+        except TimeoutError:
+            slow = refusal(408, "The request took too long to arrive.")
+            # The rest of the body would else come before the next request.
+            slow.headers["Connection"] = "close"
+            await slow(scope, receive, send)
+            return
+        waiting = [first] if first is not None else []
+
+        async def again() -> Message:
+            return waiting.pop() if waiting else await receive()
+
+        await self._app(scope, again, send)
+
+    async def _body(self, scope: Scope, receive: Receive) -> Message | None:
+        """The whole body as one message, or None if the SDK must not wait for it.
+
+        One that is too large stops early. The SDK then answers it with its 413.
+        """
+        declared = Headers(scope=scope).get("content-length", "")
+        if declared.isdecimal() and int(declared) > self._largest_body:
+            return None
+        body = bytearray()
+        while True:
+            message = await receive()
+            if message["type"] != "http.request":
+                return message
+            body += message.get("body", b"")
+            more = message.get("more_body", False)
+            if not more or len(body) > self._largest_body:
+                return {**message, "body": bytes(body), "more_body": more}
 
     async def _token(self, scope: Scope) -> str | JSONResponse:
         """The token, or why there is none to ask OPEN about."""
